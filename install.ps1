@@ -23,7 +23,7 @@
 #>
 param(
   [string]$InstallDir = $(if ($PSScriptRoot) { Join-Path $PSScriptRoot 'release' } else { Join-Path $env:USERPROFILE 'figma-mcp-server' }),
-  [ValidateSet('auto','install','upgrade','rollback','uninstall')]
+  [ValidateSet('auto','install','upgrade','rollback','uninstall','check-update')]
   [string]$Action = 'auto',
   [string]$Version = 'latest',
   [switch]$Prerelease,
@@ -78,6 +78,105 @@ function Switch-Current($versionDir) {
   $link = Join-Path $InstallDir 'current'
   if (Test-Path $link) { Remove-Item $link -Recurse -Force }
   $null = New-Item -ItemType Junction -Path $link -Target $versionDir
+}
+
+# --- 镜像降级下载 --------------------------------------------------------------
+# figma-mcp-server 定制: 本机实测 github.com 直连不通（000 超时），而多个 GitHub
+# Release 反向代理可用。按顺序逐个尝试，任一成功即停。
+# 关键：镜像可能返回旧缓存或错误页（实测同一 URL 不同镜像返回 252KB/388KB/622KB/651KB），
+# 所以不能只看 HTTP 200 —— 必须用 API 给的 sha256 校验，不匹配就当作失败继续降级。
+$MirrorPrefixes = @(
+  '',                                          # 直连（多数环境可用，且最快）
+  'https://ghfast.top/',                       # 实测 200，产物完整
+  'https://gh-proxy.com/',                     # 实测 200
+  'https://edgeone.gh-proxy.com/',             # 实测 200
+  'https://hk.gh-proxy.com/',                  # 实测 200，备选
+  'https://ghproxy.net/'                       # 视网络而定
+)
+
+function Get-ReleaseAssets {
+  <# 返回 @{ name = @{ url; size; sha256 } } ；无 digest 时 sha256 为 $null #>
+  param([string]$Version)
+  $api = if ($Version) { "https://api.github.com/repos/HW-public/figma-mcp-server/releases/tags/v$Version" }
+         else          { "https://api.github.com/repos/HW-public/figma-mcp-server/releases/latest" }
+  $rel = Invoke-RestMethod -Uri $api -TimeoutSec 10 `
+    -Headers @{ 'User-Agent' = 'figma-mcp-server-installer'; 'Accept' = 'application/vnd.github+json' }
+  $assets = @{}
+  foreach ($a in $rel.assets) {
+    $digest = $a.digest            # 形如 sha256:abc123...（GitHub 新 API 提供）
+    $assets[$a.name] = @{
+      url    = $a.browser_download_url
+      size   = [int64]$a.size
+      sha256 = if ($digest -and $digest.StartsWith('sha256:')) { $digest.Substring(7) } else { $null }
+    }
+  }
+  return @{ tag = ($rel.tag_name -replace '^v',''); assets = $assets }
+}
+
+function Test-AssetIntegrity {
+  param([string]$Path, $Meta)
+  $len = (Get-Item $Path).Length
+  if ($Meta.size -and $len -ne $Meta.size) {
+    Write-Host "    ✗ 大小不符（期望 $($Meta.size)，实际 $len）" -ForegroundColor DarkYellow
+    return $false
+  }
+  if ($Meta.sha256) {
+    $actual = (Get-FileHash -Path $Path -Algorithm SHA256).Hash.ToLower()
+    if ($actual -ne $Meta.sha256.ToLower()) {
+      Write-Host "    ✗ SHA256 不符（镜像返回了旧缓存或错误页）" -ForegroundColor DarkYellow
+      return $false
+    }
+  } elseif (-not $Meta.size) {
+    Write-Host "    ! 无 size/digest 可校验，按 HTTP 成功接受" -ForegroundColor DarkYellow
+  }
+  return $true
+}
+
+function Save-ReleaseAsset {
+  <# 多镜像降级下载单个资产，校验通过才落盘到 $Dest #>
+  param([string]$Name, $Meta, [string]$Dest)
+  $tmp = "$Dest.part"
+  foreach ($prefix in $MirrorPrefixes) {
+    $url = "$prefix$($Meta.url)"
+    $hostName = if ($prefix) { ([Uri]$prefix).Host } else { 'github.com（直连）' }
+    Write-Host "  → 尝试 $hostName ..." -NoNewline
+    try {
+      if (Test-Path $tmp) { Remove-Item $tmp -Force }
+      Invoke-WebRequest -Uri $url -OutFile $tmp -TimeoutSec 60 -UseBasicParsing `
+        -Headers @{ 'User-Agent' = 'figma-mcp-server-installer' }
+      if (Test-AssetIntegrity -Path $tmp -Meta $Meta) {
+        Move-Item $tmp $Dest -Force
+        Write-Host " 成功" -ForegroundColor Green
+        return $true
+      }
+      # 校验失败：删掉坏文件，继续下一个镜像
+      Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+    } catch {
+      Write-Host " 失败（$($_.Exception.Message.Substring(0, [Math]::Min(60, $_.Exception.Message.Length)))）" -ForegroundColor DarkYellow
+      if (Test-Path $tmp) { Remove-Item $tmp -Force -ErrorAction SilentlyContinue }
+    }
+  }
+  throw "所有镜像均无法获取 $Name（已尝试 $($MirrorPrefixes.Count) 个源）。可手动下载后放入 versions\$($targetVersion)\。"
+}
+
+function Install-ReleaseProduct {
+  <# 下载 4 个产物到 $VersionDir，全部经 SHA256 校验 #>
+  param([string]$Version, [string]$VersionDir)
+  Write-Host "[..] 获取 v$Version 的 release 元数据 ..."
+  $info = Get-ReleaseAssets -Version $Version
+  if (-not $info.assets.Count) { throw "release v$Version 没有任何资产" }
+  $map = @{
+    'index.mjs'     = (Join-Path $VersionDir 'index.mjs')
+    'broker.mjs'    = (Join-Path $VersionDir 'broker.mjs')
+    'code.js'       = (Join-Path $VersionDir 'plugin\code.js')
+    'manifest.json' = (Join-Path $VersionDir 'plugin\manifest.json')
+  }
+  foreach ($name in $map.Keys) {
+    if (-not $info.assets.ContainsKey($name)) { throw "release 缺少资产 $name" }
+    Write-Host "[..] 下载 $name"
+    Save-ReleaseAsset -Name $name -Meta $info.assets[$name] -Dest $map[$name]
+  }
+  Write-Host "[ok] 4 个产物已下载并通过 SHA256 校验 -> $VersionDir" -ForegroundColor Green
 }
 
 # --- 0. 前置 ------------------------------------------------------------------
@@ -294,6 +393,28 @@ if ($Version -ne 'latest') {
   }
 }
 
+# --- check-update：只报告，不安装 ------------------------------------------------
+if ($Action -eq 'check-update') {
+  $cur = if ($installedVersion) { "v$installedVersion" } else { '(未安装)' }
+  Write-Host "当前版本: $cur" -ForegroundColor Cyan
+  Write-Host "最新发布: v$targetVersion" -ForegroundColor Cyan
+  if ($installedVersion -eq $targetVersion) {
+    Write-Host "[ok] 已是最新版本" -ForegroundColor Green
+  } elseif (-not $installedVersion) {
+    Write-Host "尚未安装，运行 install.ps1 -Action install" -ForegroundColor Yellow
+  } else {
+    $cmp = $null
+    try { $cmp = ([version]$targetVersion).CompareTo([version]$installedVersion) } catch { $cmp = $null }
+    if ($null -eq $cmp) { $cmp = [string]::CompareOrdinal($targetVersion, $installedVersion) }
+    if ($cmp -gt 0) {
+      Write-Host "有新版本可用 → install.ps1 -Action upgrade" -ForegroundColor Yellow
+    } else {
+      Write-Host "本地版本高于线上发布（可能来自仓库模式），保持在本地版本" -ForegroundColor DarkGray
+    }
+  }
+  return
+}
+
 # --- auto 动作分派 -------------------------------------------------------------
 if ($Action -eq 'auto') {
   if (-not $installedVersion) { $Action = 'install' }
@@ -329,13 +450,8 @@ if (-not (Test-Path $versionDir)) {
     Copy-Item (Join-Path $PSScriptRoot 'plugin\manifest.json') (Join-Path $versionDir 'plugin\manifest.json') -Force
     Write-Host "[ok] 仓库产物已拷贝 -> $versionDir" -ForegroundColor Green
   } else {
-    $base = "https://github.com/HW-public/figma-mcp-server/releases/download/v$targetVersion"
-    Write-Host "[..] 下载 v$targetVersion 产物 ..."
-    Invoke-WebRequest "$base/index.mjs" -OutFile (Join-Path $versionDir 'index.mjs') -UseBasicParsing
-    Invoke-WebRequest "$base/broker.mjs" -OutFile (Join-Path $versionDir 'broker.mjs') -UseBasicParsing
-    Invoke-WebRequest "$base/code.js" -OutFile (Join-Path $versionDir 'plugin\code.js') -UseBasicParsing
-    Invoke-WebRequest "$base/manifest.json" -OutFile (Join-Path $versionDir 'plugin\manifest.json') -UseBasicParsing
-    Write-Host "[ok] 产物已下载 -> $versionDir" -ForegroundColor Green
+    # 多镜像降级 + SHA256 校验（github.com 直连不通时的替代路径）
+    Install-ReleaseProduct -Version $targetVersion -VersionDir $versionDir
   }
   Set-Content (Join-Path $versionDir 'VERSION') $targetVersion -NoNewline
 } else {

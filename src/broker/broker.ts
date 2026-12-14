@@ -271,26 +271,65 @@ class Broker {
         this.checkForUpdates();
     }
 
-    /** 异步探测 GitHub 新版本（3s 超时，失败静默，不阻塞启动） */
+    /** 异步探测 GitHub 新版本（3s 超时，失败静默，不阻塞启动）
+     *  figma-mcp-server 定制: 只做「检测 + 提示」，不自动下载。
+     *  原因：自动替换正在运行的 bundle 会在下次拉起时出现半旧半新状态（broker 与子进程
+     *  同一文件），且 Windows 上运行中的 .mjs 严格来说可覆盖但风险大。
+     *  主流 MCP 的通行做法也是「检测到就提示，升级由用户/安装器完成」。 */
     private checkForUpdates(): void {
         void (async () => {
             try {
                 const res = await fetch('https://api.github.com/repos/HW-public/figma-mcp-server/releases/latest', {
                     signal: AbortSignal.timeout(3000),
-                    headers: { 'User-Agent': 'figma-mcp-server' },
+                    headers: {
+                        'User-Agent': 'figma-mcp-server',
+                        'Accept': 'application/vnd.github+json',
+                    },
                 });
                 if (!res.ok) return;
-                const rel = await res.json() as { tag_name?: string; html_url?: string; published_at?: string };
+                const rel = await res.json() as {
+                    tag_name?: string; html_url?: string; published_at?: string;
+                    body?: string;
+                    assets?: Array<{ name: string; size: number; digest?: string | null }>;
+                };
                 const latest = String(rel.tag_name ?? '').replace(/^v/, '');
-                if (!latest || latest === VERSION) return;
-                writeFileSync(join(this.config.stateDir, 'update-available.json'), JSON.stringify({
+                if (!latest || latest === VERSION) {
+                    // 已是最新：清理历史提示文件，避免用户看到过期的"有新版本"
+                    try { unlinkSync(join(this.config.stateDir, 'update-available.json')); } catch { /* ignore */ }
+                    return;
+                }
+
+                // 版本比较：只有远端确实更高才提示（防止误发低版本 tag 造成降级提示）
+                const cmp = (a: string, b: string): number => {
+                    const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
+                    const pb = b.split('.').map((n) => parseInt(n, 10) || 0);
+                    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+                        const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+                        if (d !== 0) return d;
+                    }
+                    return 0;
+                };
+                if (cmp(latest, VERSION) <= 0) return;
+
+                const info = {
                     current: VERSION,
                     latest,
                     url: rel.html_url ?? '',
                     publishedAt: rel.published_at ?? '',
-                }, null, 2));
-                log(this.config, `新版本可用: v${latest}（当前 v${VERSION}）→ 重跑 install.ps1 升级`);
-            } catch { /* 离线/超时静默跳过 */ }
+                    /** 供 upgrade 指令使用的资产清单（含 sha256，便于安装器校验） */
+                    assets: (rel.assets ?? []).map((a) => ({
+                        name: a.name,
+                        size: a.size,
+                        sha256: typeof a.digest === 'string' && a.digest.startsWith('sha256:')
+                            ? a.digest.slice(7) : null,
+                    })),
+                    /** 升级命令：在仓库目录执行（本机 github.com 直连不通，install.ps1 内部走镜像降级） */
+                    upgradeCommand: 'powershell -NoProfile -ExecutionPolicy Bypass -File .\\install.ps1 -Action upgrade',
+                    checkedAt: new Date().toISOString(),
+                };
+                writeFileSync(join(this.config.stateDir, 'update-available.json'), JSON.stringify(info, null, 2));
+                log(this.config, `新版本可用: v${latest}（当前 v${VERSION}）→ 运行 ${info.upgradeCommand}`);
+            } catch { /* 离线/超时/限流静默跳过——升级提示不该影响正常使用 */ }
         })();
     }
 
