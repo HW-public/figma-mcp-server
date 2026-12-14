@@ -7,29 +7,33 @@
 ### 全景图
 
 ```
-┌─ 会话侧（每个 Claude 会话各一个进程，Claude Code 正常 spawn） ─────────────┐
-│                                                                            │
-│  index.ts ──▶ server.ts ──▶ 工具路由                                        │
-│    initialize/tools-list/call               ├─ live 写/读 ──┐              │
-│         ▲                                   └─ REST 无头读 ─┤              │
-│         │  stdio (MCP 协议)                                 ▼              │
-│  Claude Code ◀──────────────────────  client/（会话通道）                    │
-│                                        ├─ live.ts   瘦客户端（TCP 分帧）    │
-│                                        └─ rest-*.ts HTTPS → Figma REST API │
-└────────────────────────────────────────────────────────────────────────────┘
-                      │ client/live.ts 按需拉起 + TCP 127.0.0.1:3056
-                      ▼
-┌─ broker/（进程编排，全机唯一守护进程） ──────────────────────────────────────┐
-│  端口抢占 → spawn 子进程对 → FIFO 串行队列 → 闲置自退 / 被杀自愈              │
-│      │ spawn 自身 + --fe-child 路由（子进程代码已打进 broker.mjs）           │
-      ▼
-┌─ bridge/（插件桥进程对，全机唯一） ─────────────────────────────────────────┐
-│  server.ts（MCP child，stdio）──注册──▶ tools/（46 个 live 工具 schema）     │
-│  broker 本地工具：channel_list / channel_use / update_status（不走插件）     │
-│  socket.ts（WS 桥 :3055）──频道握手──▶ Figma 插件（plugin/，Figma 沙箱）     │
-│  client.ts / logger.ts / resources.ts / utils.ts / imageResize.ts / cli.ts │
-└────────────────────────────────────────────────────────────────────────────┘
-        protocol/ = 频道协议 + 错误码 + 节点类型 + 版本（bridge/tools 共用）
+┌─ 会话侧（每个 Claude 会话各一个进程，Claude Code spawn） ─────────────────────┐
+│                                                                              │
+│  Claude Code ◀── stdio (MCP 协议) ──▶ index.ts → server.ts → 工具路由         │
+│                                        ├─ REST 无头读 ──┐                     │
+│                                        └─ live / 本地工具 ┤                   │
+│                                                          ▼                   │
+│                                        client/（会话通道）                     │
+│                                        ├─ live.ts   瘦客户端（TCP 分帧）      │
+│                                        └─ rest-*.ts HTTPS → Figma REST API   │
+└──────────────────────────────────────────────────────────────────────────────┘
+                    │ 按需拉起 + TCP 127.0.0.1:3056（token 认证）
+                    ▼
+┌─ broker/（进程编排，全机唯一守护进程） ────────────────────────────────────────┐
+│  端口抢占 → 频道池/会话绑定 → 每频道独立 FIFO 队列（跨频道并行）→ 批处理互斥     │
+│  ├─ 只读缓存（9 工具，TTL 1500ms）      ├─ 更新探测 · update_status            │
+│  ├─ 本地工具：channel_list / channel_use / update_status · batch_execute      │
+│  ├─ 自愈：桥 2s 重拉 · 子进程 WS 重建 · channel.json 池自动接回                │
+│  └─ spawn 自身 + --fe-child 路由（子进程代码已打进 broker.mjs）                │
+│        ├─ --fe-child=server → bridge/server.ts（MCP child，stdio）            │
+│        └─ --fe-child=socket → bridge/socket.ts（WS 桥 :3055，多频道）          │
+└──────────────────────────────────────────────────────────────────────────────┘
+                    │ WS 频道握手：频道码 ↔ 插件实例（一窗口一插件一频道）
+                    ▼
+┌─ Figma 插件（plugin/，Figma 沙箱内） ──────────────────────────────────────────┐
+│  UI（频道卡/范围选择）→ handlers/（原子操作）→ 护栏：范围锁定/节点名校验/坐标系   │
+└──────────────────────────────────────────────────────────────────────────────┘
+        protocol/ = 频道协议 + 错误码 + 节点类型 + 版本（broker/bridge/tools 共用）
 ```
 
 ### 分层职责
@@ -38,11 +42,11 @@
 |---|---|---|---|
 | 入口 | `index.ts` `server.ts` `config.ts` | 每会话 MCP server 组装、双通道路由、env 配置 | 每会话 1 |
 | 会话通道 | `client/` | live 瘦客户端（broker 通信）+ REST 读通道（Figma API） | 每会话 1 |
-| 进程编排 | `broker/` | 守护进程：端口抢占、子进程生命周期、FIFO 互斥队列、频道持久化、工具表推送、更新探测 | 全机 1 |
+| 进程编排 | `broker/` | 守护进程：端口抢占、子进程生命周期、每频道独立 FIFO 队列（批处理全局互斥锁）、频道池持久化、只读缓存、工具表推送、更新探测与自愈 | 全机 1 |
 | 插件桥 | `bridge/` | 连接 Figma 插件的子进程对（MCP child + WS 桥）及其支撑模块 | 全机 1 对 |
 | 工具层 | `tools/` | 46 个 live 工具的 zod schema 定义（bridge/server.ts 注册）；渠道/更新等 broker 本地工具在 `broker/` | — |
 | 协议层 | `protocol/` | 频道握手协议、错误码、节点类型、版本常量（多方共用，无依赖） | — |
-| 插件端 | `plugin/` | Figma 沙箱内运行的插件（UI/频道卡/handler），独立运行时 | Figma 内 1 |
+| 插件端 | `plugin/` | Figma 沙箱内运行的插件（UI/频道卡/handler），一窗口一插件一频道 | Figma 内 1 |
 
 依赖单向无环：`入口 → client → broker`；`bridge → tools/protocol`；`protocol` 不依赖任何层。
 
@@ -240,5 +244,5 @@ Figma 插件端定制在 `plugin/`（Figma 必须从文件导入，无法内嵌�
 ## 已知限制
 
 - live 写入受 figma-edit-mcp 安全模型约束（scope 锁定/批量校验/频道配对码），错误码结构化透传
-- 插件频道码已持久化（clientStorage），如需换码：Figma 控制台执行 `figma.clientStorage.deleteAsync('settings')` 后重开插件
+- 插件频道码的权威数据存在文档内插件数据（`figma.root.setPluginData('fe-channel')`，跟 .fig 走），`clientStorage` 只是缓存/迁移来源；如需换码可在 Figma 控制台执行 `figma.root.setPluginData('fe-channel', '')` 后重开插件重新生成
 - REST 通道为只读（Figma REST API 不支持写）
