@@ -975,10 +975,18 @@ class Broker {
         for (let i = 0; i < trimmed.length; i++) {
             const op = trimmed[i];
             // figma-mcp-server 定制: 多频道——批内每个 op 独立解析路由频道
-            // （op.args.channel > 会话绑定 > 默认频道），解析失败按失败项汇总
+            // （op.args.channel > 会话绑定 > 默认频道），解析失败按失败项汇总。
+            // channel_join 例外：它的语义就是加入一个「尚未加入」的频道，
+            // 先 resolveChannel 必然抛 CHANNEL_NOT_JOINED（死锁）。
+            // 与 tools/call 路径同一特判：直接取 args.channel 作为路由键。
+            // 副作用（期望行为）：join 会排进目标频道队列，与该频道在途操作串行。
+            // 收益：同一 batch 内「先 join 新频道、再对该频道写」可以正常工作——
+            // 后续 op 在循环里逐个即时解析路由，能看到上一步刚加入的频道。
             let opChannel: string;
             try {
-                opChannel = this.resolveChannel(op.name, op.args ?? {}, clientId);
+                opChannel = op.name === 'channel_join'
+                    ? (typeof op.args?.channel === 'string' && op.args.channel.trim() ? op.args.channel.trim() : '__control__')
+                    : this.resolveChannel(op.name, op.args ?? {}, clientId);
             } catch (e) {
                 const message = this.translateError((e as Error).message).slice(0, 200);
                 const code = extractErrorCode(message);
