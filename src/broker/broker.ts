@@ -357,13 +357,13 @@ class Broker {
                         sha256: typeof a.digest === 'string' && a.digest.startsWith('sha256:')
                             ? a.digest.slice(7) : null,
                     })),
-                    upgradeCommand: 'powershell -NoProfile -ExecutionPolicy Bypass -File .\\install.ps1 -Action upgrade',
+                    upgradeCommand: 'powershell -NoProfile -ExecutionPolicy Bypass -File .\\update.ps1 -Action upgrade',
                     checkedAt,
                 }, null, 2));
-                log(this.config, `新版本可用: v${latest}（当前 v${VERSION}）→ install.ps1 -Action upgrade`);
+                log(this.config, `新版本可用: v${latest}（当前 v${VERSION}）→ update.ps1 -Action upgrade`);
                 // figma-mcp-server 定制: 主动推给已连接客户端 → 瘦客户端写 stderr → 宿主界面可见
                 this.broadcastNotice('info',
-                    `figma-mcp-server 有新版本：v${VERSION} → v${latest}（运行 install.ps1 -Action upgrade 升级）`,
+                    `figma-mcp-server 有新版本：v${VERSION} → v${latest}（运行 update.ps1 -Action upgrade 升级）`,
                     { current: VERSION, latest, url: rel.html_url ?? '' },
                 );
             } else {
@@ -1213,7 +1213,7 @@ class Broker {
                         type: 'notice',
                         level: 'info',
                         message: `figma-mcp-server 有新版本：v${VERSION} → v${this.updateState.latest}`
-                            + '（运行 install.ps1 -Action upgrade 升级）',
+                            + '（运行 update.ps1 -Action upgrade 升级）',
                         detail: {
                             current: VERSION,
                             latest: this.updateState.latest,
@@ -1327,7 +1327,7 @@ class Broker {
                     ...this.updateState,
                     source: 'https://github.com/HW-public/figma-mcp-server/releases',
                     ...(this.updateState.updateAvailable
-                        ? { upgradeCommand: 'powershell -NoProfile -ExecutionPolicy Bypass -File .\\install.ps1 -Action upgrade' }
+                        ? { upgradeCommand: 'powershell -NoProfile -ExecutionPolicy Bypass -File .\\update.ps1 -Action upgrade' }
                         : {}),
                 };
             } else if (toolName === 'channel_list') {
