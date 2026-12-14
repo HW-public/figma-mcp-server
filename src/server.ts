@@ -94,8 +94,12 @@ export function createServer(config: Config, live: LiveChannel): Server {
             return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
         }
 
+        // figma-mcp-server 定制: broker 本地工具（不走 Figma 链路，也不会因工具表推送
+        // 竞态而短暂"不存在"）——直接转发给 broker，由它内部处理
+        const BROKER_LOCAL_TOOLS = new Set(['channel_list', 'channel_use', 'update_status']);
+
         // Live 通道工具（figma-edit-mcp 代理）
-        if (live.hasTool(name)) {
+        if (BROKER_LOCAL_TOOLS.has(name) || live.hasTool(name)) {
             if (!live.isBridgeConnected && !await live.waitConnected(10_000)) {
                 return {
                     isError: true,

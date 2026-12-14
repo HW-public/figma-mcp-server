@@ -72,4 +72,16 @@ export interface StatusReportMsg {
 }
 export interface InvalidMsg { type: 'invalid'; message: string }
 
-export type BrokerMsg = WelcomeMsg | ToolsMsg | ResultMsg | ErrorMsg | BatchResultMsg | StatusReportMsg | InvalidMsg;
+/** figma-mcp-server 定制: broker 主动推送的提示（更新可用、桥降级等）。
+ *  瘦客户端收到后写入 stderr —— Claude Code 等 MCP 宿主会在“服务器日志”里展示，
+ *  用户因此能在界面上看到，而不需要去翻 broker.log。 */
+export interface NoticeMsg {
+    type: 'notice';
+    level: 'info' | 'warn';
+    /** 一句话摘要（宿主日志/界面显示） */
+    message: string;
+    /** 可选的结构化细节（如版本号、升级命令） */
+    detail?: Record<string, unknown>;
+}
+
+export type BrokerMsg = WelcomeMsg | ToolsMsg | ResultMsg | ErrorMsg | BatchResultMsg | StatusReportMsg | InvalidMsg | NoticeMsg;

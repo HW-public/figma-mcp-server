@@ -24,6 +24,8 @@ export class LiveChannel {
     private triedSpawn = false;
     private connectAttempt = 0;
     public status: LiveStatus = { broker: 'disconnected', channel: null };
+    /** figma-mcp-server 定制: 最近一条 broker 推送的提示（更新可用等），供 server 层读取 */
+    public lastNotice: { level: 'info' | 'warn'; message: string; at: number } | null = null;
 
     constructor(
         private config: Config,
@@ -112,6 +114,13 @@ export class LiveChannel {
                             if (msg.type === 'result') p.resolve(msg.result);
                             else p.reject(new Error(msg.message));
                         }
+                    } else if (msg.type === 'notice') {
+                        // figma-mcp-server 定制: broker 主动推送的提示（如"有新版本"）。
+                        // 写 stderr —— MCP 宿主（Claude Code 等）会在服务器日志里展示，
+                        // 这是 MCP 协议下唯一能让用户"在界面上看到"的非侵入方式。
+                        const prefix = msg.level === 'warn' ? '[warn]' : '[info]';
+                        console.error(`${prefix} ${msg.message}`);
+                        this.lastNotice = { level: msg.level, message: msg.message, at: Date.now() };
                     } else if (msg.type === 'batch-result') {
                         const p = this.pending.get(msg.id);
                         if (p) {

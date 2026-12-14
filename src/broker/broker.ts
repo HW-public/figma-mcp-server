@@ -271,66 +271,118 @@ class Broker {
         this.checkForUpdates();
     }
 
-    /** 异步探测 GitHub 新版本（3s 超时，失败静默，不阻塞启动）
+    /** figma-mcp-server 定制: 更新状态缓存——启动时探测一次，update_status 工具直接读它，
+     *  避免每次询问都打 GitHub（未认证 API 限流 60 次/小时）。 */
+    private updateState: {
+        checkedAt: string;
+        ok: boolean;              // 探测是否成功（离线/限流为 false）
+        current: string;
+        latest: string | null;
+        updateAvailable: boolean;
+        url: string;
+        publishedAt: string;
+        error?: string;
+    } = {
+        checkedAt: '',
+        ok: false,
+        current: VERSION,
+        latest: null,
+        updateAvailable: false,
+        url: '',
+        publishedAt: '',
+    };
+
+    /** 语义化版本比较：a>b 返回正数（处理 1.0.10 > 1.0.9 这类字符串比较的坑） */
+    private static compareVersions(a: string, b: string): number {
+        const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
+        const pb = b.split('.').map((n) => parseInt(n, 10) || 0);
+        for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+            const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+            if (d !== 0) return d;
+        }
+        return 0;
+    }
+
+    /** 查询 GitHub Releases 并刷新缓存（启动时异步调用；update_status(refresh:true) 也用）
      *  figma-mcp-server 定制: 只做「检测 + 提示」，不自动下载。
      *  原因：自动替换正在运行的 bundle 会在下次拉起时出现半旧半新状态（broker 与子进程
      *  同一文件），且 Windows 上运行中的 .mjs 严格来说可覆盖但风险大。
      *  主流 MCP 的通行做法也是「检测到就提示，升级由用户/安装器完成」。 */
-    private checkForUpdates(): void {
-        void (async () => {
-            try {
-                const res = await fetch('https://api.github.com/repos/HW-public/figma-mcp-server/releases/latest', {
-                    signal: AbortSignal.timeout(3000),
-                    headers: {
-                        'User-Agent': 'figma-mcp-server',
-                        'Accept': 'application/vnd.github+json',
-                    },
-                });
-                if (!res.ok) return;
-                const rel = await res.json() as {
-                    tag_name?: string; html_url?: string; published_at?: string;
-                    body?: string;
-                    assets?: Array<{ name: string; size: number; digest?: string | null }>;
+    private async refreshUpdateState(timeoutMs = 3000): Promise<void> {
+        const checkedAt = new Date().toISOString();
+        try {
+            const res = await fetch('https://api.github.com/repos/HW-public/figma-mcp-server/releases/latest', {
+                signal: AbortSignal.timeout(timeoutMs),
+                headers: {
+                    'User-Agent': 'figma-mcp-server',
+                    'Accept': 'application/vnd.github+json',
+                },
+            });
+            if (!res.ok) {
+                // 404 = 还没有任何 release；403/429 = 限流；都当作"无法判断"而非"已最新"
+                this.updateState = {
+                    ...this.updateState, checkedAt, ok: false,
+                    error: `GitHub API HTTP ${res.status}`,
                 };
-                const latest = String(rel.tag_name ?? '').replace(/^v/, '');
-                if (!latest || latest === VERSION) {
-                    // 已是最新：清理历史提示文件，避免用户看到过期的"有新版本"
-                    try { unlinkSync(join(this.config.stateDir, 'update-available.json')); } catch { /* ignore */ }
-                    return;
-                }
+                return;
+            }
+            const rel = await res.json() as {
+                tag_name?: string; html_url?: string; published_at?: string;
+                assets?: Array<{ name: string; size: number; digest?: string | null }>;
+            };
+            const latest = String(rel.tag_name ?? '').replace(/^v/, '') || null;
+            const updateAvailable = !!latest && Broker.compareVersions(latest, VERSION) > 0;
 
-                // 版本比较：只有远端确实更高才提示（防止误发低版本 tag 造成降级提示）
-                const cmp = (a: string, b: string): number => {
-                    const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
-                    const pb = b.split('.').map((n) => parseInt(n, 10) || 0);
-                    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-                        const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-                        if (d !== 0) return d;
-                    }
-                    return 0;
-                };
-                if (cmp(latest, VERSION) <= 0) return;
+            this.updateState = {
+                checkedAt,
+                ok: true,
+                current: VERSION,
+                latest,
+                updateAvailable,
+                url: rel.html_url ?? '',
+                publishedAt: rel.published_at ?? '',
+            };
 
-                const info = {
+            const file = join(this.config.stateDir, 'update-available.json');
+            if (updateAvailable && latest) {
+                // 写完整清单（含 sha256），install.ps1 升级时可据此校验
+                writeFileSync(file, JSON.stringify({
                     current: VERSION,
                     latest,
                     url: rel.html_url ?? '',
                     publishedAt: rel.published_at ?? '',
-                    /** 供 upgrade 指令使用的资产清单（含 sha256，便于安装器校验） */
                     assets: (rel.assets ?? []).map((a) => ({
                         name: a.name,
                         size: a.size,
                         sha256: typeof a.digest === 'string' && a.digest.startsWith('sha256:')
                             ? a.digest.slice(7) : null,
                     })),
-                    /** 升级命令：在仓库目录执行（本机 github.com 直连不通，install.ps1 内部走镜像降级） */
                     upgradeCommand: 'powershell -NoProfile -ExecutionPolicy Bypass -File .\\install.ps1 -Action upgrade',
-                    checkedAt: new Date().toISOString(),
-                };
-                writeFileSync(join(this.config.stateDir, 'update-available.json'), JSON.stringify(info, null, 2));
-                log(this.config, `新版本可用: v${latest}（当前 v${VERSION}）→ 运行 ${info.upgradeCommand}`);
-            } catch { /* 离线/超时/限流静默跳过——升级提示不该影响正常使用 */ }
-        })();
+                    checkedAt,
+                }, null, 2));
+                log(this.config, `新版本可用: v${latest}（当前 v${VERSION}）→ install.ps1 -Action upgrade`);
+                // figma-mcp-server 定制: 主动推给已连接客户端 → 瘦客户端写 stderr → 宿主界面可见
+                this.broadcastNotice('info',
+                    `figma-mcp-server 有新版本：v${VERSION} → v${latest}（运行 install.ps1 -Action upgrade 升级）`,
+                    { current: VERSION, latest, url: rel.html_url ?? '' },
+                );
+            } else {
+                // 已是最新（或远端更低）：清掉历史提示文件，避免显示过期的"有新版本"
+                try { unlinkSync(file); } catch { /* 不存在则忽略 */ }
+            }
+        } catch (e) {
+            // 离线/超时/限流：记录原因但不影响使用
+            this.updateState = {
+                ...this.updateState,
+                checkedAt,
+                ok: false,
+                error: (e as Error).message.slice(0, 120),
+            };
+        }
+    }
+
+    private checkForUpdates(): void {
+        void this.refreshUpdateState();
     }
 
     // ---- Figma 链路（socket + figma-edit-mcp child） ----
@@ -480,6 +532,17 @@ class Broker {
                 type: 'object',
                 properties: { channel: { type: 'string', description: '已加入的频道码' } },
                 required: ['channel'],
+            },
+        },
+        {
+            name: 'update_status',
+            description: '查询 figma-mcp-server 是否有新版本（比对 GitHub Releases）。返回当前版本、最新版本、发布时间、升级命令。'
+                + ' 检测在 broker 启动时已自动完成并缓存，此工具只是把结果读出来；传 refresh:true 可强制重新查询。',
+            inputSchema: {
+                type: 'object',
+                properties: {
+                    refresh: { type: 'boolean', description: 'true 时立刻重新查询 GitHub（约 1-3s），否则读启动时的缓存结果' },
+                },
             },
         },
     ];
@@ -1143,6 +1206,21 @@ class Broker {
                     channel: this.currentChannel,
                 });
                 this.broadcastTools(); // 认证即推当前工具表（可能为空，桥就绪后还会再推）
+                // figma-mcp-server 定制: 更新检测通常在客户端连上之前就完成了，
+                // 认证时补推一次，新连上的客户端也能看到提示
+                if (this.updateState.updateAvailable && this.updateState.latest) {
+                    send({
+                        type: 'notice',
+                        level: 'info',
+                        message: `figma-mcp-server 有新版本：v${VERSION} → v${this.updateState.latest}`
+                            + '（运行 install.ps1 -Action upgrade 升级）',
+                        detail: {
+                            current: VERSION,
+                            latest: this.updateState.latest,
+                            url: this.updateState.url,
+                        },
+                    });
+                }
             } else {
                 send({ type: 'invalid', message: 'auth failed' });
                 socket.destroy();
@@ -1160,30 +1238,10 @@ class Broker {
                 const toolName = String(msg.name);
                 // figma-mcp-server 定制: 多频道——broker 本地工具（channel_list/channel_use）
                 // 同步执行：纯内存操作且须立即可见（channel_use 之后的调用路由要马上生效）
-                if (toolName === 'channel_list' || toolName === 'channel_use') {
-                    const startedAt = Date.now();
-                    if (this.config.auditLog) log(this.config, `[call] ${toolName} ${summarizeForAudit(callArgs)}`);
-                    try {
-                        const payload = toolName === 'channel_list'
-                            ? { status: 'success', ...this.channelPoolSnapshot(clientId) }
-                            : this.applyChannelUse(clientId, callArgs);
-                        if (this.config.auditLog) log(this.config, `[ok] ${toolName} ${Date.now() - startedAt}ms`);
-                        // figma-mcp-server 定制: 包成标准 CallToolResult 形（content+structuredContent）——
-                        // 瘦客户端 server.ts 对 live 结果是原样透传，裸对象无 content 会让 MCP 宿主显示"无输出"
-                        send({
-                            type: 'result', id: msg.id,
-                            result: {
-                                content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
-                                structuredContent: payload,
-                            },
-                        });
-                    } catch (e) {
-                        const message = this.translateError((e as Error).message);
-                        if (this.config.auditLog) {
-                            log(this.config, `[fail] ${toolName} ${Date.now() - startedAt}ms ${extractErrorCode(message) ?? '-'}: ${message.slice(0, 150)}`);
-                        }
-                        send({ type: 'error', id: msg.id, message });
-                    }
+                if (toolName === 'channel_list' || toolName === 'channel_use' || toolName === 'update_status') {
+                    // figma-mcp-server 定制: 抽成 async 方法——update_status(refresh) 需要 await 网络，
+                    // 而 handleSocket 本身是同步回调，不能直接 await
+                    void this.handleLocalTool((obj: Record<string, unknown>) => send(obj), Number(msg.id), toolName, callArgs, clientId);
                     break;
                 }
                 // figma-mcp-server 定制: 多频道——入队前解析路由频道（冻结本次调用的路由）；
@@ -1245,8 +1303,68 @@ class Broker {
     }
 
     /** 向全部已认证客户端推送当前 live 工具表（认证时 + 桥就绪/变化时） */
+    /** figma-mcp-server 定制: broker 本地工具（channel_list / channel_use / update_status）的统一处理。
+     *  这三者都不走 Figma 链路，直接在 broker 内存里完成；update_status(refresh) 需要等待网络，
+     *  因此整体设计为 async，由 handleSocket 以 void 调用（结果通过 send 回推）。 */
+    private async handleLocalTool(
+        send: (msg: Record<string, unknown>) => void,
+        msgId: number,
+        toolName: string,
+        callArgs: Record<string, unknown>,
+        clientId: number,
+    ): Promise<void> {
+        const startedAt = Date.now();
+        if (this.config.auditLog) log(this.config, `[call] ${toolName} ${summarizeForAudit(callArgs)}`);
+        try {
+            let payload: Record<string, unknown>;
+            if (toolName === 'update_status') {
+                // refresh:true 时现场重查（约 1-3s），否则读启动时的缓存
+                if (callArgs.refresh === true) {
+                    await this.refreshUpdateState(8000);
+                }
+                payload = {
+                    status: 'success',
+                    ...this.updateState,
+                    source: 'https://github.com/HW-public/figma-mcp-server/releases',
+                    ...(this.updateState.updateAvailable
+                        ? { upgradeCommand: 'powershell -NoProfile -ExecutionPolicy Bypass -File .\\install.ps1 -Action upgrade' }
+                        : {}),
+                };
+            } else if (toolName === 'channel_list') {
+                payload = { status: 'success', ...this.channelPoolSnapshot(clientId) };
+            } else {
+                payload = this.applyChannelUse(clientId, callArgs);
+            }
+            if (this.config.auditLog) log(this.config, `[ok] ${toolName} ${Date.now() - startedAt}ms`);
+            // figma-mcp-server 定制: 包成标准 CallToolResult 形（content+structuredContent）——
+            // 瘦客户端 server.ts 对 live 结果是原样透传，裸对象无 content 会让 MCP 宿主显示"无输出"
+            send({
+                type: 'result', id: msgId,
+                result: {
+                    content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+                    structuredContent: payload,
+                },
+            });
+        } catch (e) {
+            const message = this.translateError((e as Error).message);
+            if (this.config.auditLog) {
+                log(this.config, `[fail] ${toolName} ${Date.now() - startedAt}ms ${extractErrorCode(message) ?? '-'}: ${message.slice(0, 150)}`);
+            }
+            send({ type: 'error', id: msgId, message });
+        }
+    }
+
     private broadcastTools(): void {
         const frame = encodeFrame({ type: 'tools', tools: [...this.childTools, ...this.brokerToolDefs] });
+        for (const [, client] of this.clients) {
+            if (!client.socket.destroyed) client.socket.write(frame);
+        }
+    }
+
+    /** figma-mcp-server 定制: 向所有已连接客户端推送提示（更新可用等）。
+     *  瘦客户端会把它写到 stderr → MCP 宿主日志/界面可见。 */
+    private broadcastNotice(level: 'info' | 'warn', message: string, detail?: Record<string, unknown>): void {
+        const frame = encodeFrame({ type: 'notice', level, message, ...(detail ? { detail } : {}) });
         for (const [, client] of this.clients) {
             if (!client.socket.destroyed) client.socket.write(frame);
         }
