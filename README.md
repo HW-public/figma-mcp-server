@@ -25,6 +25,7 @@
       ▼
 ┌─ bridge/（插件桥进程对，全机唯一） ─────────────────────────────────────────┐
 │  server.ts（MCP child，stdio）──注册──▶ tools/（46 个 live 工具 schema）     │
+│  broker 本地工具：channel_list / channel_use / update_status（不走插件）     │
 │  socket.ts（WS 桥 :3055）──频道握手──▶ Figma 插件（plugin/，Figma 沙箱）     │
 │  client.ts / logger.ts / resources.ts / utils.ts / imageResize.ts / cli.ts │
 └────────────────────────────────────────────────────────────────────────────┘
@@ -39,7 +40,7 @@
 | 会话通道 | `client/` | live 瘦客户端（broker 通信）+ REST 读通道（Figma API） | 每会话 1 |
 | 进程编排 | `broker/` | 守护进程：端口抢占、子进程生命周期、FIFO 互斥队列、频道持久化、工具表推送、更新探测 | 全机 1 |
 | 插件桥 | `bridge/` | 连接 Figma 插件的子进程对（MCP child + WS 桥）及其支撑模块 | 全机 1 对 |
-| 工具层 | `tools/` | 46 个 live 工具的 zod schema 定义（bridge/server.ts 注册） | — |
+| 工具层 | `tools/` | 46 个 live 工具的 zod schema 定义（bridge/server.ts 注册）；渠道/更新等 broker 本地工具在 `broker/` | — |
 | 协议层 | `protocol/` | 频道握手协议、错误码、节点类型、版本常量（多方共用，无依赖） | — |
 | 插件端 | `plugin/` | Figma 沙箱内运行的插件（UI/频道卡/handler），独立运行时 | Figma 内 1 |
 
@@ -47,13 +48,16 @@
 
 ### 关键机制
 
-- **多会话并发安全（画布单写者）**：broker 内 FIFO 互斥队列串行执行所有工具调用，顺序一致；客户端断开自动清理其未执行的调用
+- **多会话并发安全（画布单写者）**：broker 内**每频道一条独立 FIFO 队列**——同一文档串行保序、跨文档并行；批处理走全局互斥锁（批内 `@opN`/`clientRef` 引用要求全局有序）。客户端断开自动清理其未执行的调用
 - **broker 生命周期**：首个会话按需 detached 拉起（无需 hook/开机自启）→ 无客户端闲置 30 分钟自退 → 被杀后任意会话下次调用自愈；启动先抢 3056 端口再拉子进程，并发唤醒的败者空手退出，杜绝孤儿抢占频道
 - **单文件进程模型**：bridge 两套代码由 `scripts/bundle.mjs` 一并打进 broker.mjs，broker 以 `--fe-child=server|socket` spawn 自身完成路由——分发物只有 `index.mjs` + `broker.mjs`
 - **版本握手**：broker spawn 子进程时经 env 注入构建版本，频道握手 serverVersion 与插件同源比对，不一致即 VERSION_MISMATCH 拒连
 - **工具表推送**：broker 在客户端认证时和桥就绪时主动推送工具表，瘦客户端不会停留在空表（消除启动竞态）
 - **插件桥双进程**：socket.ts 持有 WS 桥（:3055，插件唯一接入点），server.ts 是 MCP child（stdio），两者经 WS 中继命令/回执，崩溃由 broker 重拉
 - **风暴读缓存**：9 个只读工具（node_info/page_info 等，schema 带 readOnlyHint）按 工具+规范化参数 缓存 TTL 毫秒（`FIGMA_MCP_READ_CACHE_TTL_MS`，默认 1500，≤0 禁用）；任何写工具成功即整表清空，读响应带 `fromCache`/`snapshotAgeMs` 可自查是否命中缓存
+- **多频道**：一个 MCP 同时服务多个 Figma 窗口（多文档并行）。`channel_list` 看频道池 + 文档名映射 + 本会话绑定；`channel_use` 把本会话绑定到频道；路由优先级 `args.channel` > 会话绑定 > 默认频道；未 join 的频道返回 `CHANNEL_NOT_JOINED`；batch 每个 op 可带 `channel`
+- **崩溃自愈**：socket 桥退出 2 秒自动重拉（EADDRINUSE/正常退出不重拉）；内部子进程 WS 死亡自动重建（复用重试+重进频道）；`channel.json` 持久化频道池，broker 重启自动接回；pid 文件在抢端口成功后才写
+- **更新检测**：broker 启动时异步探测 GitHub Releases（3s 超时、失败静默）；有新版写 `update-available.json`（含各资产 size + sha256）并推送提示给已连接客户端（瘦客户端 stderr → MCP 宿主日志/界面可见）。用 `update_status` 工具可随时查询（`refresh:true` 强制重查）
 
 ### 状态与配置
 
@@ -72,7 +76,7 @@
 
 插件改动后用 `pnpm plugin:build` 重新打包（Figma 里重开插件生效）。
 
-**频道码固定持久化**：首次连接后频道码永久不变（存 Figma clientStorage），插件界面顶部频道卡大字显示 + 一键复制；server 端持久化 + 自动 join，全套体验 = 开 Figma → 点一下插件，从此无需再看码。
+**频道码固定持久化**：频道码的权威载体是**文档内插件数据**（`figma.root.setPluginData`，跟 .fig 文件走）——重开插件、文档改名、清插件存储、换机器都不变；`clientStorage` 仅作迁移/缓存。每个文档一个码（多窗口不撞码）。插件界面顶部频道卡大字显示 + 一键复制；broker 侧频道池持久化在 `%LOCALAPPDATA%\figma-mcp-server\channel.json`，重启自动接回。日常 = 开 Figma → 点一下插件。
 
 日常动作只有两个：**开 Figma → 点一下插件**。其余全自动。
 
@@ -84,11 +88,35 @@
 # 仓库模式（本地 dist/bundle 直装）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 
-# 独立模式（不克隆仓库，从 GitHub Release 下载 bundle）
-powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ((New-Object System.Net.WebClient).DownloadString('https://cdn.jsdelivr.net/gh/HW-public/figma-mcp-server@master/install.ps1'))"
+# 全新安装指定版本
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Action install -Version 1.0.3
 ```
 
-安装脚本自动完成：拷贝/下载 `index.mjs` + `broker.mjs` → 拷贝内置（vendored，自维护）figma-edit-mcp server 端 → 拷贝插件 → 生成 .env → 多客户端动态分发注册（自动探测 Claude Code / Cursor / Windsurf / Gemini CLI / Codex CLI 的 MCP 配置，存在的才注册）→ 自动清理旧版 `~/.mcp.json` 残留。幂等可重跑，改配置前自动 `.bak` 备份。
+`install.ps1` 只负责 **安装 / 回滚 / 卸载**（`install` / `rollback` / `uninstall`）：
+装到版本化目录 `versions\<x.y.z>\`，`current` Junction 原子切换；`.claude.json` 等客户端配置固定指向 `current\index.mjs`，升级/回滚无需重新注册。
+
+**更新**（与安装分开，用 `update.ps1`）：
+
+```powershell
+# 只检查（报告当前/最新版本，不改任何东西）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\update.ps1 -Action check
+
+# 升级到最新版
+powershell -NoProfile -ExecutionPolicy Bypass -File .\update.ps1 -Action upgrade
+```
+
+`update.ps1 -Action upgrade` 下载走**多镜像降级**（直连 → ghfast.top → gh-proxy.com → edgeone.gh-proxy.com → hk.gh-proxy.com → ghproxy.net），并用 GitHub API 返回的 **SHA256 校验每个资产**（镜像可能返回旧缓存/错误页，不能只看 HTTP 200）。
+
+**回滚 / 卸载**：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Action rollback -Version 1.0.2
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Action uninstall
+```
+
+安装脚本自动完成：拷贝/下载 `index.mjs` + `broker.mjs` + 插件 → 生成 `.env` → 多客户端动态分发注册（自动探测 Claude Code / Cursor / Windsurf / Gemini CLI / Codex CLI / OpenCode / Pi / MiniMax Code / Kimi Code / Antigravity / Oh My Pi / Grok Build，存在的才注册）。幂等可重跑，改配置前自动 `.bak` 备份。装在自定义目录或测试时可加 `-NoRegister`（不改任何客户端配置）。
+
+> 旧版的 iex 单行安装（`cdn.jsdelivr.net`）已废弃：脚本现在依赖同目录的 `scripts/_common.ps1`，且 jsdelivr 在部分网络不可达。请克隆仓库或从 Release 下载后本地执行。
 
 **方式二：手动**
 
@@ -102,8 +130,8 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 ## CI/CD
 
 - **CI**（push/PR 到 main）：Windows 跑 `lint → typecheck → build → bundle → plugin:build → smoke` 全门禁
-- **Release**（推 `v*` tag）：全门禁通过后 `gh release create` 发布四个资产：`index.mjs`（MCP server 单文件）+ `broker.mjs`（进程编排单文件）+ `code.js`（插件单文件）+ `manifest.json`（插件清单）
-- 发版流程：改 `package.json` version → commit → `git tag vX.Y.Z` → push tag（与 ssh-mcp-server 一致）
+- **Release**（推 `v*` tag）：全门禁通过后 `gh release create` 发布四个资产：`index.mjs`（MCP server 单文件）+ `broker.mjs`（进程编排单文件）+ `code.js`（插件单文件）+ `manifest.json`（插件清单）。发布正文优先取仓库内 `RELEASE_NOTES/v<tag>.md`，无则退化为 `--generate-notes`；同 tag 重发会先删旧 Release 再建
+- 发版流程：改 `package.json` version → 构建（`pnpm run bundle && pnpm run plugin:build`）→ 提交版本号与 release notes → `git tag vX.Y.Z` → push tag
 
 ## 配置（.env）
 
@@ -132,14 +160,17 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 - `create_frame` / `create_shape` / `create_text` / `create_component` 等 — 画布写入
 - `node_set_fill` / `node_set_corner_radius` / `text_set_content` 等 — 修改
 - `batch_execute` — **批量执行**：一次调用传 ops 数组（≤200 项），broker 内串行执行并逐项返回结果；写大量节点时优先用它替代循环单调
-- 完整清单启动日志可见，或用 MCP 客户端 `tools/list`
+- `channel_list` / `channel_use` — broker 本地工具：查看已加入频道池（含文档名映射与本会话绑定）/ 把本会话绑定到某频道
+- `update_status` — broker 本地工具：查询是否有新版本（读启动缓存；`refresh:true` 现场重查）
+
+工具总数 52：2 REST + 46 live + `batch_execute` + 3 broker 本地（`channel_list` / `channel_use` / `update_status`）。完整清单可用 MCP 客户端 `tools/list` 查看。
 
 ## 路由
 
 不存在自动降级，两个通道各走各的：
 
 - REST 通道的两个工具（`get_design_context` / `download_images`）永远走无头 REST，按 URL/fileKey 定位节点，不依赖当前打开的画布
-- Live 通道的 46 个工具永远操作当前打开的文件，是否传 URL/fileKey 都不影响通道选择
+- Live 通道的 46 个工具永远操作当前打开的文件，是否传 URL/fileKey 都不影响通道选择；`channel_list` / `channel_use` / `update_status` 与 `batch_execute` 不经 Figma 链路，由 broker 本地处理
 - 写操作仅 live 通道（Figma REST API 本身不支持写）；REST 收到写需求时请改用 live 工具
 - Live 未连接 → live 工具（含读操作）返回 `LIVE_NOT_CONNECTED` 及修复提示，REST 工具不受影响
 - 未配 `FIGMA_API_KEY` → REST 工具返回 `REST_NOT_CONFIGURED`，live 不受影响
@@ -153,8 +184,8 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 首个会话首次 live 调用
   ├─ 按需拉起 broker（抢占 3056 端口，全机唯一）
   ├─ broker spawn --fe-child=socket → WS 桥 (:3055)
-  ├─ broker spawn --fe-child=server → MCP child 经 WS 重试连接 → 枚举 46 个工具
-  └─ 若已有持久化频道码 (%LOCALAPPDATA%\figma-mcp-server\channel.json) → 自动 channel_join
+  ├─ broker spawn --fe-child=server → MCP child 经 WS 重试连接 → 枚举 46 个工具（+ 3 个 broker 本地工具）
+  └─ 读取 channel.json 的频道池 → 默认频道与池内频道逐个自动 channel_join（插件在线的接回）
         ├─ 成功 → 全程无感
         └─ 失败（码已轮换）→ 等人工 join 一次，成功后重新持久化
 ```
@@ -168,7 +199,9 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 | `CHANNEL_NOT_BOUND` | 插件未连：broker 会先用持久化频道码自动重 join 并重试一次，仍失败则 Figma 里打开插件点 Connect；频道 join 由 broker 自动管理，一般无需再手动 join |
 | `LIVE_NOT_CONNECTED` | broker 未起来：任意会话再调一次 live 工具会自动按需拉起；看 `%LOCALAPPDATA%\figma-mcp-server\broker.log` |
 | 工具只剩 2 个（REST） | 到 broker 的连接断了：3 秒自动重连，稍等再试；持续不行就 `taskkill` broker 进程让它重生 |
-| 多会话都想写 Figma | 直接都用 —— broker FIFO 串行处理，天然不冲突 |
+| 多会话都想写 Figma | 直接都用 —— 同文档串行保序、跨文档并行，天然不冲突 |
+| 有新版怎么看 | 问 AI 调 `update_status`；或 `update.ps1 -Action check`；或看 broker 启动日志（有新版会推 stderr 提示） |
+| 升级下载失败 | `update.ps1 -Action upgrade` 自动多镜像降级 + SHA256 校验；若全挂可手动下载资产放入 `versions\<v>\` 后切换 current |
 | `EADDRINUSE :3055/:3056` | 残留进程：`netstat -ano \| findstr "3055 3056"` 找到 PID 杀掉，下次调用自愈 |
 | broker 一直不退 | 有客户端连着属正常；全部会话关闭后最多 30 分钟自退（`FIGMA_MCP_BROKER_IDLE_EXIT_MS` 可调） |
 | 插件窗口关了 | WS 即断：重开插件 + 重新 Connect |
@@ -184,6 +217,8 @@ pnpm lint:fix
 pnpm typecheck
 pnpm smoke      # 冒烟：MCP 握手 + 工具枚举 + 错误路径
 pnpm release    # build + esbuild 单文件 bundle（dist/bundle/index.mjs）
+pnpm run sync:local   # 本地开发一键：bundle → 拷 current → 杀 broker → 重启（scripts/dev-sync.ps1）
+pnpm run customizations  # 重新生成 scripts/CUSTOMIZATIONS.md 定制基线（改过带标记代码后必须跑）
 ```
 
 工程约定同 ssh-mcp-server：pnpm、ESM、strict TS、esbuild bundle、发版走 version + git tag。
@@ -191,7 +226,7 @@ pnpm release    # build + esbuild 单文件 bundle（dist/bundle/index.mjs）
 **版本与兼容**：语义化版本——工具 schema 新增 = minor，删除/重命名 = major，修复 = patch。
 插件与 server 的频道握手要求版本精确一致才放行（unknown 放行），不一致即 VERSION_MISMATCH 拒连（守卫在 channel 层）。
 发版：`pnpm run release:check` 全绿（工作区干净/全门禁/定制清单一致）→ 打 `v*` tag 推远端触发
-Release 工作流（Release 说明由 `--generate-notes` 基于提交自动生成）。上游升级流程见
+Release 工作流（发布正文优先用 `RELEASE_NOTES/<tag>.md`，无则 `--generate-notes`）。
 定制清单 `pnpm run customizations`（升级 runbook 见本地 .omc/UPSTREAM-UPGRADE.md）。
 
 **自维护组件**：figma-edit-mcp server 端源码已并入主工程，按职责分布在 `src/bridge/`（插件桥进程对）、
