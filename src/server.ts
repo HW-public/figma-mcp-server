@@ -11,7 +11,7 @@ import type { Config } from './config.js';
 export function createServer(config: Config, live: LiveChannel): Server {
     const server = new Server(
         { name: 'figma-mcp-server', version: APP_VERSION },
-        { capabilities: { tools: {} } },
+        { capabilities: { tools: { listChanged: true } } },
     );
     const restHandlers = makeRestHandlers(config);
 

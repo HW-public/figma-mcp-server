@@ -118,6 +118,9 @@ export class LiveChannel {
                         established = true;
                         this.status = { broker: 'connected', channel: msg.channel };
                         this.connectAttempt = 0;
+                        // figma-mcp-server 定制: broker 重启窗口内宿主可能拉到过空 live 表，
+                        // 重连后重置去重指纹，确保必推一次 list_changed 让宿主恢复完整工具表
+                        this.lastNotifiedToolsJson = '';
                         for (const w of this.connectWaiters) w();
                         this.connectWaiters = [];
                         console.error(`[live] broker 已连接（bridge=${msg.bridge} channel=${msg.channel ?? '无'}）`);
