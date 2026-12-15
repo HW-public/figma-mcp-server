@@ -27,10 +27,28 @@ export class LiveChannel {
     /** figma-mcp-server 定制: 最近一条 broker 推送的提示（更新可用等），供 server 层读取 */
     public lastNotice: { level: 'info' | 'warn'; message: string; at: number } | null = null;
 
+    private onToolsChanged?: () => void;
+
     constructor(
         private config: Config,
         private opts: { onChannelPersist?: (channel: string) => void },
     ) {}
+
+    /** figma-mcp-server 定制: 工具表更新（含桥晚就绪补推）时通知上层发送 tools/list_changed */
+    setOnToolsChanged(cb: () => void): void {
+        this.onToolsChanged = cb;
+    }
+
+    private lastNotifiedToolsJson = '';
+
+    private updateToolDefs(tools: LiveChannel['toolDefs']): void {
+        this.toolDefs = tools;
+        const json = JSON.stringify(tools);
+        if (tools.length > 0 && json !== this.lastNotifiedToolsJson) {
+            this.lastNotifiedToolsJson = json;
+            this.onToolsChanged?.();
+        }
+    }
 
     get isBridgeConnected(): boolean {
         return this.status.broker === 'connected';
@@ -100,13 +118,16 @@ export class LiveChannel {
                         established = true;
                         this.status = { broker: 'connected', channel: msg.channel };
                         this.connectAttempt = 0;
+                        // figma-mcp-server 定制: broker 重启窗口内宿主可能拉到过空 live 表，
+                        // 重连后重置去重指纹，确保必推一次 list_changed 让宿主恢复完整工具表
+                        this.lastNotifiedToolsJson = '';
                         for (const w of this.connectWaiters) w();
                         this.connectWaiters = [];
                         console.error(`[live] broker 已连接（bridge=${msg.bridge} channel=${msg.channel ?? '无'}）`);
                         void this.refreshTools();
                         resolve();
                     } else if (msg.type === 'tools') {
-                        this.toolDefs = msg.tools;
+                        this.updateToolDefs(msg.tools);
                     } else if (msg.type === 'result' || msg.type === 'error') {
                         const p = this.pending.get(msg.id);
                         if (p) {
@@ -205,7 +226,7 @@ export class LiveChannel {
     private async refreshTools(): Promise<void> {
         try {
             const tools = (await this.request({ type: 'tools/list' })) as { tools: LiveChannel['toolDefs'] };
-            this.toolDefs = tools.tools ?? [];
+            this.updateToolDefs(tools.tools ?? []);
             console.error(`[live] live 工具已刷新：${this.toolDefs.length} 个`);
         } catch {
             /* 下次再说 */
@@ -217,7 +238,7 @@ export class LiveChannel {
         if (this.toolDefs.length > 0 || this.status.broker !== 'connected') return;
         try {
             const tools = (await this.request({ type: 'tools/list' }, timeoutMs)) as { tools: LiveChannel['toolDefs'] };
-            this.toolDefs = tools.tools ?? [];
+            this.updateToolDefs(tools.tools ?? []);
         } catch { /* 保持空表，等桥就绪推送 */ }
     }
 
@@ -228,11 +249,14 @@ export class LiveChannel {
                 return;
             }
             const id = this.nextId++;
-            this.pending.set(id, { resolve, reject });
-            this.socket.write(encodeFrame({ ...msg, id }));
-            setTimeout(() => {
+            const timer = setTimeout(() => {
                 if (this.pending.delete(id)) reject(new Error(`请求超时: ${String(msg.type)}`));
             }, timeoutMs);
+            this.pending.set(id, {
+                resolve: (v) => { clearTimeout(timer); resolve(v); },
+                reject: (e) => { clearTimeout(timer); reject(e); },
+            });
+            this.socket.write(encodeFrame({ ...msg, id }));
         });
     }
 

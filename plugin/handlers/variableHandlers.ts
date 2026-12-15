@@ -3,6 +3,7 @@ import { sendProgressUpdate } from '../utils/progressUtils.js';
 import { describeError as describeThrownError, REFUSALS, withPartialDisclosure } from '../utils/errors.js';
 import { assertNonEmptyExplicitName } from '../utils/creatorValidation.js';
 import { createPageLoadCoordinator, PageLoadCoordinator } from '../utils/pageLoad.js';
+import { yieldToEventLoop } from '../utils/helpers.js';
 
 
 export interface StyleConsumerEntry {
@@ -132,7 +133,7 @@ async function findVariableConsumers(
         walkCount++;
         const now = Date.now();
         if (now - lastYield >= 50 || walkCount % 500 === 0) {
-            await new Promise(r => setTimeout(r, 0));
+            await yieldToEventLoop();
             lastYield = Date.now();
             
             if (commandId && (Date.now() - lastHeartbeat >= 1000)) {

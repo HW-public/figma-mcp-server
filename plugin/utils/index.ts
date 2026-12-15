@@ -5,7 +5,7 @@
 export { rgbaToHex } from './colorUtils.js';
 export { generateCommandId, sendProgressUpdate } from './progressUtils.js';
 export { customBase64Encode } from './exportUtils.js';
-export { uniqBy, delay } from './helpers.js';
+export { uniqBy, delay, yieldToEventLoop } from './helpers.js';
 export {
     getDelimiterPos,
     buildLinearOrder,

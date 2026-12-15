@@ -11,9 +11,15 @@ import type { Config } from './config.js';
 export function createServer(config: Config, live: LiveChannel): Server {
     const server = new Server(
         { name: 'figma-mcp-server', version: APP_VERSION },
-        { capabilities: { tools: {} } },
+        { capabilities: { tools: { listChanged: true } } },
     );
     const restHandlers = makeRestHandlers(config);
+
+    // figma-mcp-server 定制: 桥晚于客户端首次 tools/list 就绪时，通知宿主重拉工具表，无需重启会话
+    live.setOnToolsChanged(() => {
+        if (!live.isBridgeConnected) return;
+        void server.sendToolListChanged().catch(() => { /* stdio 未连接或已断开时忽略 */ });
+    });
 
     server.setRequestHandler(ListToolsRequestSchema, async () => {
         if (live.isBridgeConnected) await live.ensureTools(); // broker 桥刚拉起时补一次同步，避免空表竞态

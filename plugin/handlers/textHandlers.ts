@@ -4,7 +4,7 @@
  */
 
 import { generateCommandId, sendProgressUpdate } from '../utils/progressUtils.js';
-import { delay } from '../utils/helpers.js';
+import { delay, yieldToEventLoop } from '../utils/helpers.js';
 import { setCharacters } from '../utils/textUtils.js';
 import { collectNodesToProcess } from '../utils/nodeUtils.js';
 import { batchEnvelope } from '../utils/batchResult.js';
@@ -156,7 +156,7 @@ export async function setMultipleTextContents(params: any, deps: { setCharacters
                 successCount + failureCount + skippedCount,
                 `Processed ${i + 1}/${text.length} text replacements`
             );
-            await new Promise(r => setTimeout(r, 0));
+            await yieldToEventLoop();
 
         } catch (error: any) {
             const errorMessage = describeError(error);

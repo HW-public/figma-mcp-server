@@ -7,6 +7,7 @@ import { buildPathArray, countDescendants, getContainingPageNode, SAFE_LIST_PROP
 import { createPageLoadCoordinator, PageLoadCoordinator } from '../utils/pageLoad.js';
 import { sendProgressUpdate } from '../utils/progressUtils.js';
 import { describeError } from '../utils/errors.js';
+import { yieldToEventLoop } from '../utils/helpers.js';
 import { NodeEntry, PathTuple } from '../shared/nodeTypes.js';
 
 
@@ -244,7 +245,7 @@ async function getNodesInfoParallel(
                         completedCount,
                         `Processed ${completedCount}/${uniqueIds.length} top-level nodes`
                     );
-                    await new Promise(r => setTimeout(r, 0));
+                    await yieldToEventLoop();
                 }
             }
         }
@@ -394,7 +395,7 @@ async function mapNodeRecursive(
                 `Traversed ${progressTracker.processed} total nodes...`
             );
         }
-        await new Promise(r => setTimeout(r, 0));
+        await yieldToEventLoop();
     }
 
     const matchesFilter = checkFilterMatch(node, filter);

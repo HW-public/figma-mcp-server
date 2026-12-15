@@ -265,6 +265,35 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     return { code: UNKNOWN_ERROR, message: describeError(e) };
   }
 
+  // plugin/utils/helpers.ts
+  function uniqBy(arr, predicate) {
+    const cb = typeof predicate === "function" ? predicate : (o) => o[predicate];
+    return [
+      ...arr.reduce((map, item) => {
+        const key = item === null || item === void 0 ? item : cb(item);
+        map.has(key) || map.set(key, item);
+        return map;
+      }, /* @__PURE__ */ new Map()).values()
+    ];
+  }
+  function delay(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  function yieldToEventLoop() {
+    if (typeof MessageChannel !== "undefined") {
+      return new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          channel.port1.close();
+          channel.port2.close();
+          resolve();
+        };
+        channel.port2.postMessage(null);
+      });
+    }
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
   // plugin/utils/progressUtils.ts
   function generateCommandId() {
     return "cmd_" + Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
@@ -291,7 +320,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     }
     try {
       figma.ui.postMessage(update);
-      await new Promise((r) => setTimeout(r, 0));
+      await yieldToEventLoop();
     } catch (err) {
       console.warn(`Progress update delivery failed (ignored): ${describeError(err)}`);
     }
@@ -1045,7 +1074,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
               completedCount,
               `Processed ${completedCount}/${uniqueIds.length} top-level nodes`
             );
-            await new Promise((r) => setTimeout(r, 0));
+            await yieldToEventLoop();
           }
         }
       }
@@ -1153,7 +1182,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
           `Traversed ${progressTracker.processed} total nodes...`
         );
       }
-      await new Promise((r) => setTimeout(r, 0));
+      await yieldToEventLoop();
     }
     const matchesFilter = checkFilterMatch(node, filter);
     const hasChildren = "children" in node && node.children.length > 0;
@@ -1342,21 +1371,6 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
       }
     }
     return props;
-  }
-
-  // plugin/utils/helpers.ts
-  function uniqBy(arr, predicate) {
-    const cb = typeof predicate === "function" ? predicate : (o) => o[predicate];
-    return [
-      ...arr.reduce((map, item) => {
-        const key = item === null || item === void 0 ? item : cb(item);
-        map.has(key) || map.set(key, item);
-        return map;
-      }, /* @__PURE__ */ new Map()).values()
-    ];
-  }
-  function delay(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   // plugin/utils/textUtils.ts
@@ -4876,7 +4890,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
           successCount + failureCount + skippedCount,
           `Processed ${i + 1}/${text.length} text replacements`
         );
-        await new Promise((r) => setTimeout(r, 0));
+        await yieldToEventLoop();
       } catch (error) {
         const errorMessage = describeError(error);
         console.error(`Error replacing text in node ${replacement.nodeId}: ${errorMessage}`);
@@ -5508,7 +5522,7 @@ Processing annotation ${i + 1}/${annotations.length}:`,
       walkCount++;
       const now = Date.now();
       if (now - lastYield >= 50 || walkCount % 500 === 0) {
-        await new Promise((r) => setTimeout(r, 0));
+        await yieldToEventLoop();
         lastYield = Date.now();
         if (commandId && Date.now() - lastHeartbeat >= 1e3) {
           await sendProgressUpdate(
