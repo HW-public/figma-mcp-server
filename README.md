@@ -120,7 +120,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Action uninst
 
 安装脚本自动完成：拷贝/下载 `index.mjs` + `broker.mjs` + 插件 → 生成 `.env` → 多客户端动态分发注册（自动探测 Claude Code / Cursor / Windsurf / Gemini CLI / Codex CLI / OpenCode / Pi / MiniMax Code / Kimi Code / Antigravity / Oh My Pi / Grok Build，存在的才注册）。幂等可重跑，改配置前自动 `.bak` 备份。装在自定义目录或测试时可加 `-NoRegister`（不改任何客户端配置）。
 
-> 旧版的 iex 单行安装（`cdn.jsdelivr.net`）已废弃：脚本现在依赖同目录的 `scripts/_common.ps1`，且 jsdelivr 在部分网络不可达。请克隆仓库或从 Release 下载后本地执行。
+**方式一·远程（不克隆仓库，一行安装 / 更新）**
+
+脚本会在本地没有 `scripts/_common.ps1` 时**自动按多镜像降级从远程拉取**并继续执行。
+
+```powershell
+# 远程安装（装到 %USERPROFILE%\figma-mcp-server）
+powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ((New-Object System.Net.WebClient).DownloadString('https://raw.githubusercontent.com/HW-public/figma-mcp-server/master/install.ps1'))"
+
+# 远程更新到最新版
+powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ((New-Object System.Net.WebClient).DownloadString('https://raw.githubusercontent.com/HW-public/figma-mcp-server/master/update.ps1'))"
+```
+
+> github.com / raw 直连不通时，把 `https://raw.githubusercontent.com/...` 换成镜像前缀（`https://ghfast.top/` 或 `https://gh-proxy.com/` 等，脚本内部同样按此顺序降级）。iex 模式下安装目录默认 `%USERPROFILE%\figma-mcp-server`，需要换位置的话先下载脚本再带 `-InstallDir` 执行。
 
 **方式二：手动**
 

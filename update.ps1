@@ -33,12 +33,45 @@ $ErrorActionPreference = 'Stop'
 $ServerName = 'figma-mcp-server'
 $script:ClientFilter = $Clients
 
-$commonPath = Join-Path $PSScriptRoot 'scripts\_common.ps1'
-if (-not (Test-Path $commonPath)) { $commonPath = Join-Path $PSScriptRoot '_common.ps1' }
-if (-not (Test-Path $commonPath)) {
-  throw "缺少共享模块 scripts\_common.ps1（请从完整仓库目录运行本脚本）"
+# 共享逻辑（基础工具 / 镜像下载 / 客户端注册）
+# 本地找不到 _common.ps1 时（iex 单行安装 / 只下载了单脚本时），按多镜像降级从远程拉取
+$commonPath = $null
+if ($PSScriptRoot) {
+  foreach ($rel in @('scripts\_common.ps1', '_common.ps1')) {
+    $p = Join-Path $PSScriptRoot $rel
+    if (Test-Path $p) { $commonPath = $p; break }
+  }
+}
+$script:CommonIsTemp = $false
+if (-not $commonPath) {
+  Write-Host "[..] 本地无 scripts\_common.ps1，从远程拉取（多镜像降级）..." -ForegroundColor DarkGray
+  $bases = @(
+    '',
+    'https://ghfast.top/',
+    'https://gh-proxy.com/',
+    'https://edgeone.gh-proxy.com/',
+    'https://hk.gh-proxy.com/',
+    'https://ghproxy.net/'
+  )
+  $tmpCommon = Join-Path $env:TEMP ("figma-mcp-common-{0}.ps1" -f ([guid]::NewGuid().ToString('N').Substring(0, 8)))
+  foreach ($b in $bases) {
+    $url = "$b" + "https://raw.githubusercontent.com/HW-public/figma-mcp-server/master/scripts/_common.ps1"
+    try {
+      Invoke-WebRequest -Uri $url -OutFile $tmpCommon -TimeoutSec 20 -UseBasicParsing `
+        -Headers @{ 'User-Agent' = 'figma-mcp-server-installer' } -ErrorAction Stop
+      if ((Test-Path $tmpCommon) -and ((Get-Item $tmpCommon).Length -gt 1000)) { $commonPath = $tmpCommon; break }
+    } catch {
+      if (Test-Path $tmpCommon) { Remove-Item $tmpCommon -Force -ErrorAction SilentlyContinue }
+    }
+  }
+  if (-not $commonPath) {
+    throw "缺少共享模块 scripts\_common.ps1，且无法从远程拉取（镜像均不可达）。请克隆仓库或手动下载 scripts\_common.ps1。"
+  }
+  $script:CommonIsTemp = $true
+  Write-Host "[ok] 已从远程获取 _common.ps1" -ForegroundColor Green
 }
 . $commonPath
+if ($script:CommonIsTemp) { Remove-Item $commonPath -Force -ErrorAction SilentlyContinue }
 
 # --- 前置 ----------------------------------------------------------------------
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
