@@ -228,11 +228,14 @@ export class LiveChannel {
                 return;
             }
             const id = this.nextId++;
-            this.pending.set(id, { resolve, reject });
-            this.socket.write(encodeFrame({ ...msg, id }));
-            setTimeout(() => {
+            const timer = setTimeout(() => {
                 if (this.pending.delete(id)) reject(new Error(`请求超时: ${String(msg.type)}`));
             }, timeoutMs);
+            this.pending.set(id, {
+                resolve: (v) => { clearTimeout(timer); resolve(v); },
+                reject: (e) => { clearTimeout(timer); reject(e); },
+            });
+            this.socket.write(encodeFrame({ ...msg, id }));
         });
     }
 

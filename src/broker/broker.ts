@@ -236,6 +236,10 @@ class Broker {
     private channelDraining = new Set<string>();
     private batchRunning = false;
     private batchChain: Promise<unknown> = Promise.resolve();
+    // figma-mcp-server 定制: 在途单调用计数——批处理互斥须等在途 entry.run() 全部结束，
+    // 仅置 batchRunning 只能阻止新出队，挡不住已出队的慢操作与批内写并发
+    private activeRuns = 0;
+    private runsDrainedWaiters: Array<() => void> = [];
     // figma-mcp-server 定制: 风暴读缓存（TTL 见 config.readOnlyCacheTtlMs，≤0 完全禁用；
     // 键=tool+规范化args，值=深拷贝结果+timestamp；任何写工具成功即整表清空）
     private readCache = new Map<string, { value: unknown; timestamp: number }>();
@@ -431,6 +435,10 @@ class Broker {
         // socket 桥就绪需要一两秒，子进程连接可能撞上未就绪 → 重试至成功
         for (let attempt = 1; attempt <= 10; attempt++) {
             try {
+                // figma-mcp-server 定制: 新建子进程的内存绑定为空，清掉旧的已加入记录，
+                // 确保下方按 channelPool 逐个重 join，不会因 joinedChannels 残留而跳过
+                this.joinedChannels.clear();
+                this.documentNames.clear();
                 this.mcpClient = new Client({ name: 'figma-mcp-broker', version: VERSION });
                 const transport = new StdioClientTransport({
                     command: process.execPath,
@@ -498,12 +506,6 @@ class Broker {
         return msg.includes('Connection closed') || msg.includes('WebSocket was closed');
     }
 
-    private lastJoinPayload: unknown = null;
-    // figma-mcp-server 定制: 记录最近一次 join 失败的真实错误信封（子进程 structuredContent 里的
-    // errorCode/errorMessage）。失败时由 execTool 透传给客户端，不再把子进程错误吞掉、
-    // 也不再拿上次成功的旧 pages/node 数据冒充失败结果。
-    private lastJoinError: { errorCode?: string; errorMessage?: string } | null = null;
-
     /** 从子进程 channel_join 结果中提取失败信封：子进程把失败写在 structuredContent.status='error'
      *  （isError 恒为 false，toolResult 从不置位），只认 isError 会把失败误判为成功 */
     private extractJoinFailure(result: unknown): { errorCode?: string; errorMessage?: string } | null {
@@ -547,16 +549,19 @@ class Broker {
         },
     ];
 
-    private async joinChannel(channel: string, opts: { persist?: boolean } = {}): Promise<boolean> {
-        if (!this.mcpClient) return false;
-        this.lastJoinError = null;
+    private async joinChannel(
+        channel: string,
+        opts: { persist?: boolean } = {},
+    ): Promise<{ ok: true; result: unknown } | { ok: false; error: { errorCode?: string; errorMessage?: string } }> {
+        if (!this.mcpClient) {
+            return { ok: false, error: { errorMessage: 'LIVE_NOT_CONNECTED: figma-edit-mcp 子进程未连接' } };
+        }
         try {
             // figma-mcp-server 定制: 多频道——additive 让子进程保留既有绑定仅追加，
             // 池化加入不释放其他频道；"切默认"与否只影响本进程的默认频道与持久化
             const result = await this.mcpClient.callTool({ name: 'channel_join', arguments: { channel, additive: true } });
             const failure = this.extractJoinFailure(result);
             if (!(result as { isError?: boolean }).isError && !failure) {
-                this.lastJoinPayload = result;
                 this.joinedChannels.add(channel);
                 // figma-mcp-server 定制: 从 join payload 捕获文档名（插件 get_connect_payload 上报）；
                 // 拿不到记 null，channel_list/join 返回值里注明
@@ -569,16 +574,17 @@ class Broker {
                 if (opts.persist !== false) this.currentChannel = channel;
                 persistChannelState(this.config.channelFile, this.currentChannel, this.channelPool);
                 log(this.config, `频道 '${channel}' 已加入（池 ${this.joinedChannels.size} 个${opts.persist === false ? '，keepDefault' : ''}）`);
-                return true;
+                // figma-mcp-server 定制: 结果随返回值直接带回，避免并发 join 不同频道时共享字段互相覆盖
+                return { ok: true, result };
             }
-            // figma-mcp-server 定制: 透传子进程返回的 error 信封（code/message），不再吞掉错误详情
-            this.lastJoinError = failure ?? { errorMessage: 'channel_join 返回失败但未携带错误详情' };
-            log(this.config, `频道 '${channel}' 加入失败: ${JSON.stringify(this.lastJoinError)}`);
+            const error = failure ?? { errorMessage: 'channel_join 返回失败但未携带错误详情' };
+            log(this.config, `频道 '${channel}' 加入失败: ${JSON.stringify(error)}`);
+            return { ok: false, error };
         } catch (e) {
-            this.lastJoinError = { errorMessage: (e as Error).message };
+            const error = { errorMessage: (e as Error).message };
             log(this.config, `join 异常: ${(e as Error).message}`);
+            return { ok: false, error };
         }
-        return false;
     }
 
     /** figma-mcp-server 定制: 每频道独立 FIFO——同一频道的调用串行（画布顺序），跨频道并行 */
@@ -620,10 +626,16 @@ class Broker {
                 if (waitMs > 15000) {
                     log(this.config, `[拥堵] 频道 '${channel}' 调用排队等待 ${(waitMs / 1000).toFixed(1)}s，队列长度 ${q?.length ?? 0}`);
                 }
+                this.activeRuns++;
                 try {
                     entry.resolve(await entry.run());
                 } catch (e) {
                     entry.reject(e as Error);
+                } finally {
+                    this.activeRuns--;
+                    if (this.activeRuns === 0) {
+                        for (const wake of this.runsDrainedWaiters.splice(0)) wake();
+                    }
                 }
             }
         } finally {
@@ -632,11 +644,14 @@ class Broker {
     }
 
     /** figma-mcp-server 定制: 批处理独立互斥锁——批内 @opN 跨 op 引用要求全局串行；
-     *  执行期间暂停所有频道队列排空，批完恢复全部频道排空 */
+     *  先置 batchRunning 阻止新出队，并等待所有频道已在途的单调用结束，批完恢复全部频道排空 */
     private runBatchExclusive<T>(run: () => Promise<T>): Promise<T> {
         const p = this.batchChain.then(async () => {
             this.batchRunning = true;
             try {
+                if (this.activeRuns > 0) {
+                    await new Promise<void>((resolve) => this.runsDrainedWaiters.push(resolve));
+                }
                 return await run();
             } finally {
                 this.batchRunning = false;
@@ -893,19 +908,18 @@ class Broker {
             // figma-mcp-server 定制: 多频道——keepDefault=true 只进池不改默认频道、不持久化；
             // 缺省保持旧直觉：join 即切默认频道并持久化到 channel.json
             const keepDefault = joinArgs.keepDefault === true;
-            const ok = await this.joinChannel(target, { persist: !keepDefault });
+            const joined = await this.joinChannel(target, { persist: !keepDefault });
             // figma-mcp-server 定制: 失败时返回真实错误信封（errorCode/errorMessage），
-            // 不再把 lastJoinPayload（上次成功的旧 pages/node 数据）套上一层 status:'failed' 返回
-            if (!ok) {
-                const err = this.lastJoinError ?? {};
+            // 不再把上次成功的旧 pages/node 数据套上一层 status:'failed' 返回
+            if (!joined.ok) {
                 return {
                     status: 'failed',
                     channel: target,
-                    ...(err.errorCode ? { errorCode: err.errorCode } : {}),
-                    ...(err.errorMessage ? { errorMessage: err.errorMessage } : {}),
+                    ...(joined.error.errorCode ? { errorCode: joined.error.errorCode } : {}),
+                    ...(joined.error.errorMessage ? { errorMessage: joined.error.errorMessage } : {}),
                 };
             }
-            const payload = (this.lastJoinPayload ?? {}) as Record<string, unknown>;
+            const payload = (joined.result ?? {}) as Record<string, unknown>;
             // figma-mcp-server 定制: 多频道——成功返回带上频道池快照（已加入列表 + 频道码→文档名映射），
             // content 文本与 structuredContent 同步改写，AI 两处都能看到
             const childEnv = (payload as { structuredContent?: Record<string, unknown> }).structuredContent ?? {};
@@ -929,7 +943,7 @@ class Broker {
         let result = await this.mcpClient.callTool({ name, arguments: childArgs });
         // 频道未绑定时自动重 join（用本次调用的目标频道）并重试一次
         if ((result as { isError?: boolean }).isError && JSON.stringify(result).includes('CHANNEL_NOT_BOUND')) {
-            if (await this.joinChannel(channel, { persist: false })) {
+            if ((await this.joinChannel(channel, { persist: false })).ok) {
                 result = await this.mcpClient.callTool({ name, arguments: childArgs });
             }
         }
@@ -1075,6 +1089,11 @@ class Broker {
         const failures: Array<{ index: number; name: string; args?: Record<string, unknown>; code?: string; message: string }> = [];
         const startedAt = Date.now();
         for (let i = 0; i < trimmed.length; i++) {
+            // figma-mcp-server 定制: 会话已断开时停止执行剩余写操作，避免 AI 会话关闭后批量写仍落盘
+            if (!this.clients.has(clientId)) {
+                log(this.config, `[batch] 客户端 #${clientId} 已断开，中止剩余 ${trimmed.length - i} 个 op`);
+                break;
+            }
             const op = trimmed[i];
             // figma-mcp-server 定制: 多频道——批内每个 op 独立解析路由频道
             // （op.args.channel > 会话绑定 > 默认频道），解析失败按失败项汇总。
@@ -1167,9 +1186,11 @@ class Broker {
                 // figma-mcp-server 定制: 多频道——清理该客户端未执行的队列项（所有频道队列），
                 // 避免死客户端卡队列；会话绑定随 clients 记录一并清除
                 for (const [ch, q] of this.channelQueues) {
+                    const dropped = q.filter((entry) => entry.owner === clientId);
                     const kept = q.filter((entry) => entry.owner !== clientId);
                     if (kept.length > 0) this.channelQueues.set(ch, kept);
                     else this.channelQueues.delete(ch);
+                    for (const entry of dropped) entry.reject(new Error('CLIENT_DISCONNECTED: 会话已断开，取消排队调用'));
                 }
                 log(this.config, `客户端 #${clientId} 断开，剩余 ${this.clients.size} 个`);
                 if (this.clients.size === 0) this.lastEmptyAt = Date.now();
