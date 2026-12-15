@@ -31,3 +31,23 @@ export function uniqBy(arr: any, predicate: any) {
 export function delay(ms: any) {
     return new Promise((resolve: any) => setTimeout(resolve, ms));
 }
+
+/**
+ * Yields a macrotask so pending postMessage/progress frames flush without
+ * relying on setTimeout, which Chromium throttles (up to 1/min) when the
+ * Figma desktop window is backgrounded or occluded.
+ */
+export function yieldToEventLoop(): Promise<void> {
+    if (typeof MessageChannel !== 'undefined') {
+        return new Promise((resolve) => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => {
+                channel.port1.close();
+                channel.port2.close();
+                resolve();
+            };
+            channel.port2.postMessage(null);
+        });
+    }
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}

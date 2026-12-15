@@ -2,6 +2,7 @@
  * Progress update utilities for Figma plugin
  */
 import { describeError } from './errors.js';
+import { yieldToEventLoop } from './helpers.js';
 
 /**
  * Generates a unique command ID for tracking operations
@@ -69,7 +70,7 @@ export async function sendProgressUpdate(
     // the D7 envelope. Swallow any transport error and continue.
     try {
         figma.ui.postMessage(update);
-        await new Promise(r => setTimeout(r, 0));
+        await yieldToEventLoop();
     } catch (err: any) {
         // The transport may throw any JavaScript value, including a Proxy whose
         // property access throws. Error reporting must remain best-effort too.

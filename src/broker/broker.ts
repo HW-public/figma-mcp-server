@@ -885,7 +885,9 @@ class Broker {
 
     private async execTool(name: string, args: Record<string, unknown>, clientId: number, channel: string): Promise<unknown> {
         if (!this.mcpClient) throw new Error('LIVE_NOT_CONNECTED: figma-edit-mcp 子进程未连接');
-        args = await this.materializeImageArgs(args);
+        // figma-mcp-server 定制: 只有 node_set_fill 接受 image.filePath 输入；
+        // 不能对 node_export_visual 等工具调用——其顶层 filePath 是输出路径，误读会报 ENOENT
+        if (name === 'node_set_fill') args = await this.materializeImageArgs(args);
         if (name === 'channel_join') {
             const joinArgs = args as { channel?: string; keepDefault?: unknown };
             const target = typeof joinArgs.channel === 'string' ? joinArgs.channel.trim() : '';
