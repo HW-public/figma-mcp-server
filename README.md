@@ -86,54 +86,60 @@
 
 ## 快速开始
 
-**方式一：一键安装（推荐）**
+**前提**：Node.js 20+（`node -v`）；Figma 桌面版。`FIGMA_API_KEY` 可选——只有 REST 通道需要，不配置 live 通道照常工作。
 
-**远程安装（不克隆仓库，一行命令）**——脚本会自动按多镜像降级拉取共享模块 `scripts/_common.ps1` 并继续：
+### 1. 安装
+
+**推荐：不克隆仓库，一行命令**（装到 `%USERPROFILE%\figma-mcp-server`）。脚本会在本地没有 `scripts/_common.ps1` 时自动按多镜像降级从远程拉取：
 
 ```powershell
-# 远程安装（装到 %USERPROFILE%\figma-mcp-server）
 powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ((New-Object System.Net.WebClient).DownloadString('https://raw.githubusercontent.com/HW-public/figma-mcp-server/master/install.ps1'))"
-
-# 远程更新到最新版
-powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ((New-Object System.Net.WebClient).DownloadString('https://raw.githubusercontent.com/HW-public/figma-mcp-server/master/update.ps1'))"
 ```
 
-> github.com / raw 直连不通时，把 `https://raw.githubusercontent.com/...` 换成镜像前缀（`https://ghfast.top/` 或 `https://gh-proxy.com/` 等，脚本内部同样按此顺序降级）。iex 模式下安装目录默认 `%USERPROFILE%\figma-mcp-server`，需要换位置的话先下载脚本再带 `-InstallDir` 执行。
-
-**本地安装（已克隆仓库，本地 dist/bundle 直装）**：
+**已克隆仓库**：直接跑本地脚本（优先用仓库本地 `dist/bundle`，更快）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-
-# 全新安装指定版本
-powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Action install -Version 1.0.4
 ```
 
-`install.ps1` 只负责 **安装 / 回滚 / 卸载**（`install` / `rollback` / `uninstall`）：
-装到版本化目录 `versions\<x.y.z>\`，`current` Junction 原子切换；`.claude.json` 等客户端配置固定指向 `current\index.mjs`，升级/回滚无需重新注册。
+安装脚本自动完成：下载 `index.mjs` + `broker.mjs` + 插件 → 装到 `versions\<x.y.z>\` 并以 `current` Junction 指向 → 生成 `.env` → 探测并注册 12 个 AI 客户端（Claude Code / Cursor / Windsurf / Gemini CLI / Codex CLI / OpenCode / Pi / MiniMax Code / Kimi Code / Antigravity / Oh My Pi / Grok Build，存在的才注册；改配置前自动 `.bak`）。**幂等可重跑**。按需加参数：
 
-**更新**（与安装分开，用 `update.ps1`）：
+| 参数 | 说明 |
+|---|---|
+| `-Version 1.0.4` | 指定版本（默认 latest） |
+| `-InstallDir <路径>` | 自定义安装目录（默认 `%USERPROFILE%\figma-mcp-server`） |
+| `-Clients 'Claude Code'` | 只注册指定客户端 |
+| `-NoRegister` | 只装文件、不改任何客户端配置（测试 / 多实例） |
+
+装完后按上面「Figma 插件」导入 `<安装目录>\current\plugin\manifest.json`，重启 Claude Code 会话。
+
+### 2. 更新
+
+与安装分开，用 `update.ps1`（远程一行或本地均可）：
 
 ```powershell
-# 只检查（报告当前/最新版本，不改任何东西）
-powershell -NoProfile -ExecutionPolicy Bypass -File .\update.ps1 -Action check
+# 远程（未克隆仓库）
+powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ((New-Object System.Net.WebClient).DownloadString('https://raw.githubusercontent.com/HW-public/figma-mcp-server/master/update.ps1'))"
 
-# 升级到最新版
-powershell -NoProfile -ExecutionPolicy Bypass -File .\update.ps1 -Action upgrade
+# 本地仓库
+powershell -NoProfile -ExecutionPolicy Bypass -File .\update.ps1 -Action check    # 只报告当前/最新版本
+powershell -NoProfile -ExecutionPolicy Bypass -File .\update.ps1 -Action upgrade  # 升级到最新
 ```
 
-`update.ps1 -Action upgrade` 下载走**多镜像降级**（直连 → ghfast.top → gh-proxy.com → edgeone.gh-proxy.com → hk.gh-proxy.com → ghproxy.net），并用 GitHub API 返回的 **SHA256 校验每个资产**（镜像可能返回旧缓存/错误页，不能只看 HTTP 200）。
+- 升级 = 下载新版本 + 切换 `current`，**不重新注册客户端**；已注册的 MCP 客户端重启会话即生效
+- 下载走**多镜像降级**（直连 → ghfast.top → gh-proxy.com → edgeone.gh-proxy.com → hk.gh-proxy.com → ghproxy.net），每个资产用 GitHub API 返回的 **SHA256 校验**（镜像可能返回旧缓存或错误页）
+- 运行中也能查：工具 `update_status`（或直接问 AI）；broker 启动时发现新版会在日志里提示
 
-**回滚 / 卸载**：
+> GitHub 直连不通时，把 `https://raw.githubusercontent.com/...` 换成镜像前缀（`https://ghfast.top/https://raw.githubusercontent.com/...` 等）；改完后脚本内部同样按此顺序降级。
+
+### 3. 回滚 / 卸载
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Action rollback -Version 1.0.3
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Action uninstall
 ```
 
-安装脚本自动完成：拷贝/下载 `index.mjs` + `broker.mjs` + 插件 → 生成 `.env` → 多客户端动态分发注册（自动探测 Claude Code / Cursor / Windsurf / Gemini CLI / Codex CLI / OpenCode / Pi / MiniMax Code / Kimi Code / Antigravity / Oh My Pi / Grok Build，存在的才注册）。幂等可重跑，改配置前自动 `.bak` 备份。装在自定义目录或测试时可加 `-NoRegister`（不改任何客户端配置）。
-
-**方式二：手动**
+### 4. 开发者：从源码手动运行
 
 ```bash
 pnpm install
