@@ -27,10 +27,28 @@ export class LiveChannel {
     /** figma-mcp-server 定制: 最近一条 broker 推送的提示（更新可用等），供 server 层读取 */
     public lastNotice: { level: 'info' | 'warn'; message: string; at: number } | null = null;
 
+    private onToolsChanged?: () => void;
+
     constructor(
         private config: Config,
         private opts: { onChannelPersist?: (channel: string) => void },
     ) {}
+
+    /** figma-mcp-server 定制: 工具表更新（含桥晚就绪补推）时通知上层发送 tools/list_changed */
+    setOnToolsChanged(cb: () => void): void {
+        this.onToolsChanged = cb;
+    }
+
+    private lastNotifiedToolsJson = '';
+
+    private updateToolDefs(tools: LiveChannel['toolDefs']): void {
+        this.toolDefs = tools;
+        const json = JSON.stringify(tools);
+        if (tools.length > 0 && json !== this.lastNotifiedToolsJson) {
+            this.lastNotifiedToolsJson = json;
+            this.onToolsChanged?.();
+        }
+    }
 
     get isBridgeConnected(): boolean {
         return this.status.broker === 'connected';
@@ -106,7 +124,7 @@ export class LiveChannel {
                         void this.refreshTools();
                         resolve();
                     } else if (msg.type === 'tools') {
-                        this.toolDefs = msg.tools;
+                        this.updateToolDefs(msg.tools);
                     } else if (msg.type === 'result' || msg.type === 'error') {
                         const p = this.pending.get(msg.id);
                         if (p) {
@@ -205,7 +223,7 @@ export class LiveChannel {
     private async refreshTools(): Promise<void> {
         try {
             const tools = (await this.request({ type: 'tools/list' })) as { tools: LiveChannel['toolDefs'] };
-            this.toolDefs = tools.tools ?? [];
+            this.updateToolDefs(tools.tools ?? []);
             console.error(`[live] live 工具已刷新：${this.toolDefs.length} 个`);
         } catch {
             /* 下次再说 */
@@ -217,7 +235,7 @@ export class LiveChannel {
         if (this.toolDefs.length > 0 || this.status.broker !== 'connected') return;
         try {
             const tools = (await this.request({ type: 'tools/list' }, timeoutMs)) as { tools: LiveChannel['toolDefs'] };
-            this.toolDefs = tools.tools ?? [];
+            this.updateToolDefs(tools.tools ?? []);
         } catch { /* 保持空表，等桥就绪推送 */ }
     }
 
