@@ -62,9 +62,9 @@ jobs:
           # 否则 gh release create 撞 "already exists" 直接失败
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) { gh release delete $tag --yes }
-          # figma-mcp-server 定制: 优先用随仓库维护的 RELEASE_NOTES/<tag>.md 作为发布正文，
+          # figma-mcp-server 定制: 优先用随仓库维护的 release-notes/<tag>.md 作为发布正文，
           # 没有对应文件时退化为自动生成（提交历史聚合）
-          $notesFile = "RELEASE_NOTES/$tag.md"
+          $notesFile = "release-notes/$tag.md"
           if (Test-Path $notesFile) {
             gh release create $tag `
               --title "figma-mcp-server $tag" `

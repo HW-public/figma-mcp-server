@@ -151,7 +151,7 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 ## CI/CD
 
 - **CI**（push/PR 到 main）：Windows 跑 `lint → typecheck → build → bundle → plugin:build → smoke` 全门禁
-- **Release**（推 `v*` tag）：全门禁通过后 `gh release create` 发布四个资产：`index.mjs`（MCP server 单文件）+ `broker.mjs`（进程编排单文件）+ `code.js`（插件单文件）+ `manifest.json`（插件清单）。发布正文优先取仓库内 `RELEASE_NOTES/v<tag>.md`，无则退化为 `--generate-notes`；同 tag 重发会先删旧 Release 再建
+- **Release**（推 `v*` tag）：全门禁通过后 `gh release create` 发布四个资产：`index.mjs`（MCP server 单文件）+ `broker.mjs`（进程编排单文件）+ `code.js`（插件单文件）+ `manifest.json`（插件清单）。发布正文优先取仓库内 `release-notes/v<tag>.md`，无则退化为 `--generate-notes`；同 tag 重发会先删旧 Release 再建
 - 发版流程：改 `package.json` version → 构建（`pnpm run bundle && pnpm run plugin:build`）→ 提交版本号与 release notes → `git tag vX.Y.Z` → push tag
 
 ## 配置（.env）
@@ -247,7 +247,7 @@ pnpm run customizations  # 重新生成 scripts/CUSTOMIZATIONS.md 定制基线�
 **版本与兼容**：语义化版本——工具 schema 新增 = minor，删除/重命名 = major，修复 = patch。
 插件与 server 的频道握手要求版本精确一致才放行（unknown 放行），不一致即 VERSION_MISMATCH 拒连（守卫在 channel 层）。
 发版：`pnpm run release:check` 全绿（工作区干净/全门禁/定制清单一致）→ 打 `v*` tag 推远端触发
-Release 工作流（发布正文优先用 `RELEASE_NOTES/<tag>.md`，无则 `--generate-notes`）。
+Release 工作流（发布正文优先用 `release-notes/<tag>.md`，无则 `--generate-notes`）。
 定制清单 `pnpm run customizations`（升级 runbook 见本地 .omc/UPSTREAM-UPGRADE.md）。
 
 **自维护组件**：figma-edit-mcp server 端源码已并入主工程，按职责分布在 `src/bridge/`（插件桥进程对）、
