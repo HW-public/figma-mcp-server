@@ -1308,7 +1308,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
       }
       await yieldToEventLoop();
     }
-    const matchesFilter = checkFilterMatch(node, filter);
+    const matchesFilter2 = checkFilterMatch(node, filter);
     const hasChildren = "children" in node && node.children.length > 0;
     const shouldRecurse = maxDepth === void 0 || depth < maxDepth;
     const children = [];
@@ -1353,11 +1353,11 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
         }
       }
     }
-    if (!matchesFilter && !hasMatchingDescendant) {
+    if (!matchesFilter2 && !hasMatchingDescendant) {
       return truncated ? BUDGET_EXHAUSTED : null;
     }
     let properties;
-    if (matchesFilter && requestedProps.length > 0) {
+    if (matchesFilter2 && requestedProps.length > 0) {
       properties = await extractProperties(node, requestedProps, context);
     }
     const entry = {
@@ -8582,6 +8582,35 @@ Processing annotation ${i + 1}/${annotations.length}:`,
     }
     return [];
   }
+  function parseFilter(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+    const entries = [];
+    for (const key of Object.keys(raw)) {
+      const values = raw[key];
+      if (!Array.isArray(values) || values.length === 0) continue;
+      entries.push({ key, values: values.filter((v) => v !== null && v !== void 0).map((v) => String(v)) });
+    }
+    return entries.filter((e) => e.values.length > 0);
+  }
+  function matchesFilter(node, entries) {
+    for (const entry of entries) {
+      if (entry.key === "type") {
+        if (entry.values.indexOf(node.type) === -1) return false;
+        continue;
+      }
+      if (entry.key === "layoutMode") {
+        const layoutMode = node.layoutMode || "NONE";
+        if (entry.values.indexOf(layoutMode) === -1) return false;
+        continue;
+      }
+      const { found, value } = readDotPath(node, entry.key);
+      if (!found || value === null || value === void 0) return false;
+      const text = typeof value === "string" ? value : String(value);
+      const hit = entry.values.some((v) => text === v || typeof value === "string" && value.toLowerCase() === v.toLowerCase() || typeof value === "number" && v !== "" && isFinite(Number(v)) && Math.abs(value - Number(v)) < 1e-9);
+      if (!hit) return false;
+    }
+    return true;
+  }
   async function findNodes(params, pageLoads = createPageLoadCoordinator()) {
     const requestedIds = [];
     const pushId = (id) => {
@@ -8599,6 +8628,7 @@ Processing annotation ${i + 1}/${annotations.length}:`,
     const predicates = Array.isArray(params == null ? void 0 : params.predicates) ? params.predicates.filter((p) => p && typeof p === "object" && typeof p.field === "string") : [];
     const anyMatch = (params == null ? void 0 : params.matchAll) === false || (params == null ? void 0 : params.match) === "any";
     const filterTypes = Array.isArray(params == null ? void 0 : params.types) ? params.types.filter((t) => typeof t === "string") : [];
+    const filterEntries = parseFilter(params == null ? void 0 : params.filter);
     const maxDepth = typeof (params == null ? void 0 : params.maxDepth) === "number" && params.maxDepth >= 0 ? Math.floor(params.maxDepth) : void 0;
     const rawMaxNodes = typeof (params == null ? void 0 : params.maxNodes) === "number" && params.maxNodes >= 1 ? Math.floor(params.maxNodes) : DEFAULT_MAX_NODES2;
     const maxNodes = Math.max(1, Math.min(MAX_MAX_NODES2, rawMaxNodes));
@@ -8626,8 +8656,9 @@ Processing annotation ${i + 1}/${annotations.length}:`,
     };
     const consider = (node, depth) => {
       const typeOk = filterTypes.length === 0 || filterTypes.indexOf(node.type) !== -1;
+      const filterOk = filterEntries.length === 0 || matchesFilter(node, filterEntries);
       const predicateOk = predicates.length === 0 ? depth > 0 || includeSelf : matchesPredicates(node);
-      if (!typeOk || !predicateOk) return;
+      if (!typeOk || !filterOk || !predicateOk) return;
       budget.matched++;
       if (budget.matched <= offset || matches.length >= limit) return;
       const entry = {

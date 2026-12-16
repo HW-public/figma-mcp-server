@@ -178,7 +178,7 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 **Live 通道（figma-edit-mcp 代理，51 个）**
 - `channel_join` — 一般无需手动，broker 自动管理持久化频道；换频道直接再调一次 `channel_join` 即可
 - `page_info` / `node_info` — 读当前打开的文件（写操作前先 discover）
-- `find_nodes` — **按属性谓词筛选节点**：扁平返回匹配节点（id/name/type/depth/path/bbox + properties），支持 `lineHeight.unit`、`minHeight`、`fontName.family` 等点号路径谓词（eq/ne/in/notIn/exists/missing/gt/gte/lt/lte/contains/regex）、`types`、`maxDepth`、`maxNodes` 预算与 `limit`/`offset` 分页；遍历中周期性让步不阻塞插件队列，属于只读缓存工具
+- `find_nodes` — **按属性谓词筛选节点**：扁平返回匹配节点（id/name/type/depth/path/bbox + properties），支持 `filter`（与 `node_info.filter` 同形：`{type:[...], layoutMode:[...], <点号属性路径>:[...]}`，键间 AND、值内 OR，如 `{type:["TEXT"], "lineHeight.unit":["PIXELS"]}`）、`lineHeight.unit`、`minHeight`、`fontName.family` 等点号路径谓词（eq/ne/in/notIn/exists/missing/gt/gte/lt/lte/contains/regex，exists/missing 将 null/undefined 视为不存在）、`types`、`maxDepth`、`maxNodes` 预算与 `limit`/`offset` 分页；遍历中周期性让步不阻塞插件队列，属于只读缓存工具
 - `get_metadata` — **结构大纲**：轻量遍历给定节点（或可编辑范围/当前页），返回 id/name/type/depth/坐标/尺寸/childCount/path，支持 `maxDepth` 与 `maxNodes` 预算截断，适合大图导航
 - `get_variable_defs` — **设计 token 聚合**：收集节点绑定的变量定义（按 mode 解析别名、collection、scopes、绑定位置），适合对齐设计系统变量
 - `get_screenshot` — **节点截图**：按 scale 导出 PNG，返回 image content block + base64 `imageData`；指定 `filePath` 时由 broker 落盘只回路径与字节数

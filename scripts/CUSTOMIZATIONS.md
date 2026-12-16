@@ -2,7 +2,7 @@
 
 扫描标记：`figma-mcp-server 定制` ｜ 范围：`src/bridge、src/tools、src/protocol、plugin` ｜ 由 `scripts/list-customizations.mjs` 生成
 
-共 166 处：
+共 167 处：
 
 - `src/bridge/client.ts:18` — // figma-mcp-server 定制：多频道——handler 重建 params 时会把顶层 channel 丢掉（如
 - `src/bridge/client.ts:174` — // figma-mcp-server 定制：对齐官方 Figma MCP 的只读工具
@@ -126,11 +126,12 @@
 - `src/protocol/errorCodes.ts:74` — // figma-mcp-server 定制：use_figma 脚本（授权/权限拒绝/超时）
 - `src/protocol/errorCodes.ts:137` — // figma-mcp-server 定制：CHANNEL_NOT_FOUND 为死码——socket 层拒连已改用 PLUGIN_PEER_UNAVAILABLE，全仓库无产生点，保留定义仅作 ratified 契约存档
 - `src/protocol/version.ts:1` — // figma-mcp-server 定制版（上游 readRootPackageMetadata 已删）：频道握手的 serverVersion 必须和
-- `plugin/code.js:8759` — // figma-mcp-server 定制: 多频道——clientStorage 跨窗口共享，单码会在两个 Figma 窗口撞车；
-- `plugin/code.js:8767` — // figma-mcp-server 定制：use_figma 只读脚本执行授权（默认关，需用户在插件 UI 显式勾选）
-- `plugin/code.js:9175` — // figma-mcp-server 定制：create_section 分发
-- `plugin/code.js:9332` — // figma-mcp-server 定制：use_figma 只读脚本执行（最小版本）
-- `plugin/code.js:9350` — // figma-mcp-server 定制：对齐官方 Figma MCP 的三个只读工具
+- `plugin/build.mjs:36` — // figma-mcp-server 定制：esbuild 会把 __html__ 内联成多行模板字符串，把 HTML 里的换行还原为
+- `plugin/code.js:8790` — // figma-mcp-server 定制: 多频道——clientStorage 跨窗口共享，单码会在两个 Figma 窗口撞车；
+- `plugin/code.js:8798` — // figma-mcp-server 定制：use_figma 只读脚本执行授权（默认关，需用户在插件 UI 显式勾选）
+- `plugin/code.js:9206` — // figma-mcp-server 定制：create_section 分发
+- `plugin/code.js:9363` — // figma-mcp-server 定制：use_figma 只读脚本执行（最小版本）
+- `plugin/code.js:9381` — // figma-mcp-server 定制：对齐官方 Figma MCP 的三个只读工具
 - `plugin/handlers/componentHandlers.ts:341` — // figma-mcp-server 定制：maxDimension 上限保护——防止误传大 scale 导出 4x 巨图写爆磁盘
 - `plugin/handlers/componentHandlers.ts:361` — // figma-mcp-server 定制：按 maxDimension 收敛 scale（raster 格式）
 - `plugin/handlers/findNodesHandler.ts:2` — * figma-mcp-server 定制：find_nodes —— 按属性谓词筛选节点的扁平只读查询工具。

@@ -180,6 +180,45 @@ function readChildren(node: any): any[] {
     return [];
 }
 
+interface FilterEntry {
+    key: string;
+    values: string[];
+}
+
+function parseFilter(raw: any): FilterEntry[] {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+    const entries: FilterEntry[] = [];
+    for (const key of Object.keys(raw)) {
+        const values = raw[key];
+        if (!Array.isArray(values) || values.length === 0) continue;
+        entries.push({ key, values: values.filter((v: any) => v !== null && v !== undefined).map((v: any) => String(v)) });
+    }
+    return entries.filter((e) => e.values.length > 0);
+}
+
+function matchesFilter(node: any, entries: FilterEntry[]): boolean {
+    for (const entry of entries) {
+        if (entry.key === 'type') {
+            if (entry.values.indexOf(node.type) === -1) return false;
+            continue;
+        }
+        if (entry.key === 'layoutMode') {
+            const layoutMode = node.layoutMode || 'NONE';
+            if (entry.values.indexOf(layoutMode) === -1) return false;
+            continue;
+        }
+        const { found, value } = readDotPath(node, entry.key);
+        if (!found || value === null || value === undefined) return false;
+        const text = typeof value === 'string' ? value : String(value);
+        const hit = entry.values.some((v) =>
+            text === v
+            || (typeof value === 'string' && value.toLowerCase() === v.toLowerCase())
+            || (typeof value === 'number' && v !== '' && isFinite(Number(v)) && Math.abs(value - Number(v)) < 1e-9));
+        if (!hit) return false;
+    }
+    return true;
+}
+
 export async function findNodes(params: any, pageLoads: PageLoadCoordinator = createPageLoadCoordinator()) {
     const requestedIds: string[] = [];
     const pushId = (id: any) => {
@@ -202,6 +241,7 @@ export async function findNodes(params: any, pageLoads: PageLoadCoordinator = cr
     const filterTypes: string[] = Array.isArray(params?.types)
         ? params.types.filter((t: any) => typeof t === 'string')
         : [];
+    const filterEntries: FilterEntry[] = parseFilter(params?.filter);
     const maxDepth = typeof params?.maxDepth === 'number' && params.maxDepth >= 0
         ? Math.floor(params.maxDepth)
         : undefined;
@@ -240,11 +280,12 @@ export async function findNodes(params: any, pageLoads: PageLoadCoordinator = cr
 
     const consider = (node: any, depth: number): void => {
         const typeOk = filterTypes.length === 0 || filterTypes.indexOf(node.type) !== -1;
+        const filterOk = filterEntries.length === 0 || matchesFilter(node, filterEntries);
         // 无谓词时等价于“列出节点”：默认不含起点自身，避免 PAGE 根混进结果
         const predicateOk = predicates.length === 0
             ? (depth > 0 || includeSelf)
             : matchesPredicates(node);
-        if (!typeOk || !predicateOk) return;
+        if (!typeOk || !filterOk || !predicateOk) return;
         budget.matched++;
         if (budget.matched <= offset || matches.length >= limit) return;
         const entry: any = {
