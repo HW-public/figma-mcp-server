@@ -4,7 +4,7 @@
  */
 
 import { generateCommandId, sendProgressUpdate } from '../utils/progressUtils.js';
-import { delay, yieldToEventLoop } from '../utils/helpers.js';
+import { yieldToEventLoop } from '../utils/helpers.js';
 import { setCharacters } from '../utils/textUtils.js';
 import { collectNodesToProcess } from '../utils/nodeUtils.js';
 import { batchEnvelope } from '../utils/batchResult.js';

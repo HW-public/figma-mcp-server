@@ -4,7 +4,7 @@
  */
 
 import { generateCommandId, sendProgressUpdate } from '../utils/progressUtils.js';
-import { delay } from '../utils/helpers.js';
+import { yieldToEventLoop } from '../utils/helpers.js';
 import { getContainingPageNode, isAncestorOf, getAbsoluteOffset } from '../utils/nodeUtils.js';
 import { batchEnvelope } from '../utils/batchResult.js';
 import { describeError } from '../utils/errors.js';
@@ -299,10 +299,8 @@ export async function deleteMultipleNodes(params: any) {
             }
         );
 
-        // Add a small delay between chunks
         if (chunkIndex < chunks.length - 1) {
-            console.log("Pausing between chunks...");
-            await delay(20);
+            await yieldToEventLoop();
         }
     }
 

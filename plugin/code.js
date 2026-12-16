@@ -276,9 +276,6 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
       }, /* @__PURE__ */ new Map()).values()
     ];
   }
-  function delay(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }
   function yieldToEventLoop() {
     if (typeof MessageChannel !== "undefined") {
       return new Promise((resolve) => {
@@ -2293,8 +2290,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
         }
       );
       if (chunkIndex < chunks.length - 1) {
-        console.log("Pausing between chunks...");
-        await delay(20);
+        await yieldToEventLoop();
       }
     }
     console.log(
