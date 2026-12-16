@@ -5,7 +5,7 @@ import { toolResult, looseOutput, pageCoverage } from "./_result.js";
 
 const predicateSchema = z.object({
     field: z.string().min(1).describe("Node property path to test, e.g. `type`, `lineHeight.unit`, `minHeight`, `fontName.family`, `layoutMode`"),
-    op: z.enum(["eq", "ne", "in", "notIn", "exists", "missing", "gt", "gte", "lt", "lte", "contains", "regex"]).optional().describe("Comparison operator (default `eq`); `exists`/`missing` ignore value; string comparisons `in`/`notIn`/`contains` are case-insensitive"),
+    op: z.enum(["eq", "ne", "in", "notIn", "exists", "missing", "gt", "gte", "lt", "lte", "contains", "regex"]).optional().describe("Comparison operator (default `eq`); `exists` matches only when the field is present and not null/undefined, `missing` is its complement; string comparisons `in`/`notIn`/`contains` are case-insensitive"),
     value: z.any().optional().describe("Expected value for the operator (omit for `exists`/`missing`)"),
 });
 

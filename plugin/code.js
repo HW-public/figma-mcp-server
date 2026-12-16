@@ -8498,12 +8498,13 @@ Processing annotation ${i + 1}/${annotations.length}:`,
     const op = String(pred.op || "eq").toLowerCase();
     const { found, value } = readDotPath(node, field);
     const expected = pred.value;
+    const present = found && value !== null && value !== void 0;
     switch (op) {
       case "exists":
-        if (expected === false || expected === "false") return !found;
-        return found;
+        if (expected === false || expected === "false") return !present;
+        return present;
       case "missing":
-        return !found;
+        return !present;
       case "eq":
         return found && deepEqual(value, expected);
       case "ne":
