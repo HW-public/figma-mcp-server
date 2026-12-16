@@ -7,7 +7,12 @@
     "figma",
     "figjam"
   ],
-  "permissions": [],
+  "permissions": [
+    "currentuser",
+    "activeusers",
+    "teamlibrary",
+    "fileusers"
+  ],
   "networkAccess": {
     "allowedDomains": [
       "none"

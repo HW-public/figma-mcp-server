@@ -1,10 +1,11 @@
 /**
  * figma-mcp-server 定制：use_figma 脚本沙箱 —— 在插件沙箱内执行 AI 提供的脚本。
  *
- * 这是尽力而为的护栏（不是敌对代码的安全边界）：把顶层 `figma` 和宿主对象包装成
- * Proxy，只放行白名单方法与属性赋值。只读连接仅开放查询；连接了可编辑范围时，
+ * 这是尽力而为的护栏（不是敌对代码的安全边界）：把顶层 `figma`、子命名空间和宿主对象
+ * 包装成 Proxy，按白名单放行方法与属性。只读连接仅开放查询；连接了可编辑范围时，
  * 节点写入复用固定工具的编辑范围、锁定节点、组件实例与 scope root 校验；变量与样式
- * 写入分别受插件 UI 对应开关约束。脚本需勾选“允许 AI 执行脚本”后才可运行。
+ * 写入分别受插件 UI 对应开关约束；文档级写入要求连接具备可编辑范围。
+ * 仅禁用 figma.showUI / figma.closePlugin / figma.ui.close（会替换/关闭 MCP 桥接 UI）。
  */
 
 import {
@@ -26,13 +27,47 @@ const MAX_LOG_ENTRY_CHARS = 1000;
 
 const READONLY_FIGMA_METHODS = new Set([
     "getNodeByIdAsync",
+    "getNodeById",
     "getStyleByIdAsync",
+    "getStyleById",
     "getLocalPaintStylesAsync",
+    "getLocalPaintStyles",
     "getLocalTextStylesAsync",
+    "getLocalTextStyles",
     "getLocalEffectStylesAsync",
+    "getLocalEffectStyles",
     "getLocalGridStylesAsync",
+    "getLocalGridStyles",
     "getLocalCustomAnimationStylesAsync",
+    "getLocalCustomAnimationStyles",
     "listAvailableFontsAsync",
+    "getFontFamilyVariationAxes",
+    "listAvailableShaders",
+    "loadAllPagesAsync",
+    "getSelectionColors",
+    "getImageByHash",
+    "getFileThumbnailNode",
+    "getFileThumbnailNodeAsync",
+    "getCanvasGrid",
+    "getSlideGrid",
+    "base64Encode",
+    "base64Decode",
+    "loadFontAsync",
+    "loadBrushesAsync",
+]);
+
+const EDIT_REQUIRED_FIGMA_METHODS = new Set([
+    "saveVersionHistoryAsync",
+    "setFileThumbnailNodeAsync",
+    "setSlideGrid",
+    "setCanvasGrid",
+    "moveNodesToCoord",
+    "commitUndo",
+    "triggerUndo",
+    "importComponentByKeyAsync",
+    "importComponentSetByKeyAsync",
+    "importStyleByKeyAsync",
+    "importShaderById",
 ]);
 
 const READONLY_FIGMA_PROPS = new Set([
@@ -42,13 +77,25 @@ const READONLY_FIGMA_PROPS = new Set([
     "editorType",
     "mode",
     "mixed",
+    "command",
+    "pluginId",
+    "widgetId",
+    "fileKey",
+    "hasMissingFont",
+    "currentUser",
+    "activeUsers",
+    "skipInvisibleInstanceChildren",
 ]);
 
 const READONLY_VARIABLES_METHODS = new Set([
     "getVariableByIdAsync",
+    "getVariableById",
     "getVariableCollectionByIdAsync",
+    "getVariableCollectionById",
     "getLocalVariablesAsync",
+    "getLocalVariables",
     "getLocalVariableCollectionsAsync",
+    "getLocalVariableCollections",
 ]);
 
 const VARIABLES_PURE_METHODS = new Set([
@@ -71,22 +118,52 @@ const READONLY_HOST_METHODS = new Set([
     "findOne",
     "findAllWithCriteria",
     "findOneWithCriteria",
+    "findChildren",
+    "findChild",
+    "findWidgetNodesByWidgetId",
     "getMainComponentAsync",
     "getInstancesAsync",
     "getStyledTextSegments",
     "exportAsync",
     "toJSON",
+    "toString",
     "getPluginData",
     "getSharedPluginData",
+    "getPluginDataKeys",
+    "getSharedPluginDataKeys",
+    "getRelaunchData",
     "getPublishStatusAsync",
     "getStyleConsumersAsync",
+    "getDevResourcesAsync",
+    "getMeasurements",
+    "getMeasurementsForNode",
+    "getSlideTransition",
+    "getCSSAsync",
+    "getTopLevelFrame",
+    "getBytesAsync",
+    "getSizeAsync",
+    "getAuthorAsync",
+    "getTextAsync",
+    "cellAt",
     "resolveForConsumer",
+    "valuesByModeForCollectionAsync",
 ]);
+
+const CALLBACK_HOST_METHODS = new Set(["findAll", "findOne", "findChildren", "findChild"]);
 
 const READONLY_PROPERTY_KEYS = new Set([
     "id", "parent", "children", "removed", "type", "key", "remote",
     "resolvedType", "variableCollectionId", "modes", "variableIds", "defaultModeId",
-    "isExtension", "mainComponent", "instances",
+    "isExtension", "instances", "overrides", "componentProperties",
+    "componentPropertyDefinitions", "variantProperties", "exposedInstances",
+    "boundVariables", "inferredVariables", "resolvedVariableModes",
+    "valuesByMode", "codeSyntax", "variableOverrides", "parentVariableCollectionId",
+    "rootVariableCollectionId", "detachedInfo", "absoluteBoundingBox",
+    "absoluteRenderBounds", "absoluteTransform", "fillGeometry", "strokeGeometry",
+    "overlayPositionType", "overlayBackground", "overlayBackgroundInteraction",
+    "variantGroupProperties", "defaultVariant", "widgetId", "widgetSyncedState",
+    "embedData", "linkUnfurlData", "mediaData", "limitViolations",
+    "isPageDivider", "prototypeStartNode", "isAsset",
 ]);
 
 type NodeWriteOptions = { scopeRoot?: boolean; instance?: string };
@@ -98,7 +175,11 @@ const NODE_WRITE_METHODS = new Map<string, NodeWriteOptions>([
     ["rescale", { instance: "resized" }],
     ["clone", { instance: "cloned" }],
     ["createInstance", {}],
+    ["createSlot", {}],
     ["setBoundVariable", {}],
+    ["setFillsAsync", {}],
+    ["setStrokesAsync", {}],
+    ["setVectorNetworkAsync", {}],
     ["setReactionsAsync", {}],
     ["setPluginData", {}],
     ["setSharedPluginData", {}],
@@ -123,6 +204,34 @@ const NODE_WRITE_METHODS = new Map<string, NodeWriteOptions>([
     ["addComponentProperty", {}],
     ["editComponentProperty", {}],
     ["deleteComponentProperty", {}],
+    ["lockAspectRatio", {}],
+    ["unlockAspectRatio", {}],
+    ["setGridChildPosition", {}],
+    ["setSlideTransition", {}],
+    ["reorderRows", {}],
+    ["reorderColumns", {}],
+    ["insertRow", {}],
+    ["insertColumn", {}],
+    ["removeRow", {}],
+    ["removeColumn", {}],
+    ["moveRow", {}],
+    ["moveColumn", {}],
+    ["resetSlot", {}],
+    ["addDevResourceAsync", {}],
+    ["editDevResourceAsync", {}],
+    ["deleteDevResourceAsync", {}],
+    ["setDevResourcePreviewAsync", {}],
+    ["applyAnimationStyle", {}],
+    ["removeAnimationStyle", {}],
+    ["applyManualKeyframeTrack", {}],
+    ["removeManualKeyframeTrack", {}],
+    ["setTimelineDuration", {}],
+    ["cloneWidget", {}],
+    ["setWidgetSyncedState", {}],
+    ["outlineStroke", {}],
+    ["addMeasurement", {}],
+    ["editMeasurement", {}],
+    ["deleteMeasurement", {}],
 ]);
 
 const NODE_TEXT_WRITE_METHODS = new Set([
@@ -173,6 +282,17 @@ const COLLECTION_WRITE_METHODS = new Set([
     "removeOverridesForVariable",
 ]);
 
+const STYLE_WRITE_METHODS = new Set([
+    "remove",
+    "setBoundVariable",
+    "addAnimationEntryAsync",
+    "removeAnimationEntry",
+]);
+
+const ANNOTATION_CATEGORY_WRITE_METHODS = new Set(["setColor", "setLabel", "remove"]);
+
+const ANNOTATION_CATEGORY_PROPS = new Set(["id", "label", "color", "isPreset"]);
+
 const FIGMA_NODE_CREATORS = new Set([
     "createRectangle",
     "createLine",
@@ -196,6 +316,15 @@ const FIGMA_NODE_CREATORS = new Set([
     "createComponentFromNode",
     "createImage",
     "createImageAsync",
+    "createPage",
+    "createPageDivider",
+    "createSlide",
+    "createSlideRow",
+    "createCanvasRow",
+    "createNodeFromJSXAsync",
+    "createVideoAsync",
+    "createLinkPreviewAsync",
+    "createGif",
 ]);
 
 const FIGMA_STYLE_CREATORS = new Set([
@@ -214,9 +343,10 @@ const FIGMA_MULTI_NODE_OPS = new Set([
     "subtract",
     "intersect",
     "exclude",
+    "transformGroup",
 ]);
 
-type HostKind = "node" | "variable" | "collection" | "style";
+type HostKind = "node" | "variable" | "collection" | "style" | "annotationCategory" | "image";
 
 export interface ScriptWriteContext {
     allowEditNode: boolean | "page" | "node";
@@ -237,11 +367,19 @@ export interface RunFigmaScriptResult {
     truncated: boolean;
 }
 
+interface EventRegistration {
+    target: any;
+    type: any;
+    original: Function;
+    wrapped: Function;
+}
+
 interface FacadeState {
     seen: WeakMap<object, any>;
     figmaApi: any;
     write?: ScriptWriteContext;
     wrap: (value: any) => any;
+    events: EventRegistration[];
 }
 
 // 宿主对象代理 → 原始对象，供调用宿主 API 前还原参数、序列化时提取可打印数据。
@@ -312,6 +450,13 @@ function assertCreationAllowed(state: FacadeState): void {
     }
 }
 
+function assertDocumentEditAllowed(state: FacadeState, action: string): void {
+    if (!state.write?.allowEditNode) {
+        throw codedError("READ_ONLY_MODE", ERRORS.READ_ONLY_MODE);
+    }
+    void action;
+}
+
 function assertVariableWrite(state: FacadeState, asset?: any): void {
     if (!state.write?.allowEditVariable) {
         throw codedError("VARIABLE_EDITS_DISABLED", ERRORS.VARIABLE_EDITS_DISABLED);
@@ -360,16 +505,30 @@ function formatLogArg(arg: any): string {
 function detectHostKind(api: any): HostKind | null {
     if (!api || typeof api !== "object") return null;
     if (typeof api.getStyleConsumersAsync === "function") return "style";
+    if (typeof api.setColor === "function" && typeof api.setLabel === "function" && typeof api.isPreset === "boolean") {
+        return "annotationCategory";
+    }
+    if (typeof api.getBytesAsync === "function" && typeof api.hash === "string" && !("type" in api)) {
+        return "image";
+    }
     if (typeof api.setValueForMode === "function" && "variableCollectionId" in api) return "variable";
-    if (typeof api.addMode === "function" && "variableIds" in api && "modes" in api) return "collection";
+    if (typeof api.removeMode === "function" && "variableIds" in api && "modes" in api) return "collection";
+    const isTextSublayer = typeof api.getRangeFontSize === "function";
     const isNode =
         (typeof api.id === "string" && (typeof api.type === "string" || typeof api.name === "string"))
-        || typeof api.getPluginData === "function";
+        || typeof api.getPluginData === "function"
+        || isTextSublayer;
     return isNode ? "node" : null;
 }
 
+function isReadonlyHostMethod(prop: string): boolean {
+    if (READONLY_HOST_METHODS.has(prop)) return true;
+    if (prop.startsWith("getRange")) return true;
+    return false;
+}
+
 function guardNodeMethod(state: FacadeState, api: any, prop: string, rawArgs: any[] = []): boolean {
-    if (prop === "appendChild" || prop === "insertChild") {
+    if (prop === "appendChild" || prop === "insertChild" || prop === "appendChildAt") {
         assertParentWrite(state, api, "inserted into");
         const child = rawArgs[prop === "insertChild" ? 1 : 0];
         if (child) {
@@ -388,7 +547,7 @@ function guardNodeMethod(state: FacadeState, api: any, prop: string, rawArgs: an
         if (prop === "clone" && api.parent) {
             assertParentWrite(state, api.parent, "appended to");
         }
-        if (prop === "createInstance") {
+        if (prop === "createInstance" || prop === "createSlot") {
             assertCreationAllowed(state);
         }
         return true;
@@ -401,7 +560,7 @@ function guardNodeMethod(state: FacadeState, api: any, prop: string, rawArgs: an
 }
 
 /**
- * Wraps Figma host objects (nodes/styles/variables) in a Proxy:
+ * Wraps Figma host objects (nodes/styles/variables/annotations/images) in a Proxy:
  * only whitelisted read methods run unconditionally; mutating methods and
  * property writes run only when the matching plugin permission is enabled.
  */
@@ -412,6 +571,7 @@ function createHostProxy(api: any, kind: HostKind, state: FacadeState) {
     const proxy: any = new Proxy({}, {
         get(_target: any, prop: string | symbol) {
             if (typeof prop === "symbol") return undefined;
+            if (prop === "then") return undefined;
             const value = api[prop];
             if (prop === "toJSON") {
                 if (typeof value === "function") {
@@ -420,18 +580,22 @@ function createHostProxy(api: any, kind: HostKind, state: FacadeState) {
                 return undefined;
             }
             if (typeof value === "function") {
-                if (READONLY_HOST_METHODS.has(prop)) {
-                    if (prop === "findAll" || prop === "findOne") {
+                if (isReadonlyHostMethod(prop)) {
+                    if (CALLBACK_HOST_METHODS.has(prop)) {
                         // Figma passes raw nodes to the predicate; wrap them so callbacks
                         // can't mutate the document through the raw host object.
                         return (cb: any, ...rest: any[]) => {
                             const wrappedCb = typeof cb === "function"
                                 ? (node: any) => cb(state.wrap(node))
                                 : cb;
-                            return state.wrap(value.apply(api, [wrappedCb, ...rest]));
+                            return state.wrap(value.apply(api, [wrappedCb, ...rest.map(unwrapHostArg)]));
                         };
                     }
-                    return (...args: any[]) => state.wrap(value.apply(api, args));
+                    return (...args: any[]) => {
+                        const out = value.apply(api, args.map(unwrapHostArg));
+                        if (isThenable(out)) return out.then((v: any) => state.wrap(v));
+                        return state.wrap(out);
+                    };
                 }
 
                 if (kind === "node") {
@@ -442,8 +606,10 @@ function createHostProxy(api: any, kind: HostKind, state: FacadeState) {
                     assertVariableWrite(state, api);
                 } else if (kind === "collection" && COLLECTION_WRITE_METHODS.has(prop)) {
                     assertVariableWrite(state, api);
-                } else if (kind === "style" && prop === "remove") {
+                } else if (kind === "style" && STYLE_WRITE_METHODS.has(prop)) {
                     assertStyleWrite(state, api);
+                } else if (kind === "annotationCategory" && ANNOTATION_CATEGORY_WRITE_METHODS.has(prop)) {
+                    assertDocumentEditAllowed(state, "modify annotation categories");
                 } else {
                     throw denied(`cannot call method '${prop}' on ${kind} '${api.name ?? api.id ?? ""}'.`);
                 }
@@ -454,6 +620,12 @@ function createHostProxy(api: any, kind: HostKind, state: FacadeState) {
                     return state.wrap(out);
                 };
             }
+            if (kind === "annotationCategory") {
+                if (!ANNOTATION_CATEGORY_PROPS.has(prop)) {
+                    throw denied(`cannot access '${prop}' on annotation category.`);
+                }
+                return state.wrap(value);
+            }
             return state.wrap(value);
         },
         set(_target: any, prop: string | symbol, newValue: any) {
@@ -461,11 +633,19 @@ function createHostProxy(api: any, kind: HostKind, state: FacadeState) {
                 throw denied(`cannot set property '${String(prop)}' on a ${kind} object.`);
             }
             if (kind === "node") {
+                if (prop === "selection" || prop === "selectedTextRange") {
+                    api[prop] = unwrapHostArg(newValue);
+                    return true;
+                }
                 assertNodeWrite(state, api, {});
             } else if (kind === "variable" || kind === "collection") {
                 assertVariableWrite(state, api);
             } else if (kind === "style") {
                 assertStyleWrite(state, api);
+            } else if (kind === "annotationCategory") {
+                throw denied(`cannot set property '${String(prop)}' on an annotation category; use setLabel()/setColor().`);
+            } else {
+                throw denied(`cannot set property '${String(prop)}' on a ${kind} object.`);
             }
             api[prop] = unwrapHostArg(newValue);
             return true;
@@ -486,6 +666,120 @@ function isThenable(value: any): boolean {
         && typeof value.then === "function";
 }
 
+interface NamespaceSpec {
+    readProps?: string[];
+    writableProps?: string[];
+    propGuard?: (prop: string, value: any) => void;
+    readMethods?: string[];
+    writeMethods?: Record<string, (args: any[]) => void>;
+    blockedProps?: Record<string, string>;
+    blockedMethods?: Record<string, string>;
+}
+
+function createNamespaceProxy(state: FacadeState, name: string, target: any, spec: NamespaceSpec): any {
+    const invoke = (fn: Function, args: any[]) => {
+        const out = fn.apply(target, args.map(unwrapHostArg));
+        if (isThenable(out)) return out.then((v: any) => state.wrap(v));
+        return state.wrap(out);
+    };
+    return new Proxy({}, {
+        get(_target: any, prop: string | symbol) {
+            if (typeof prop === "symbol") return undefined;
+            if (prop === "then") return undefined;
+            if (spec.blockedProps && Object.prototype.hasOwnProperty.call(spec.blockedProps, prop)) {
+                throw denied(spec.blockedProps[prop]);
+            }
+            const value = target[prop];
+            if (value === undefined) return undefined;
+            if (typeof value === "function") {
+                if (prop === "on" || prop === "once" || prop === "off") {
+                    if (spec.readMethods?.includes(prop)) {
+                        return (...args: any[]) => {
+                            if (prop === "off") {
+                                return unregisterEvent(state, target, args[0], args[1]);
+                            }
+                            return registerEvent(state, target, name, prop as "on" | "once", args[0], args[1]);
+                        };
+                    }
+                }
+                if (spec.readMethods?.includes(prop)) {
+                    return (...args: any[]) => invoke(value, args);
+                }
+                if (spec.blockedMethods && Object.prototype.hasOwnProperty.call(spec.blockedMethods, prop)) {
+                    throw denied(spec.blockedMethods[prop]);
+                }
+                const guard = spec.writeMethods?.[prop];
+                if (guard) {
+                    return (...args: any[]) => {
+                        guard(args);
+                        return invoke(value, args);
+                    };
+                }
+                throw denied(`cannot call figma.${name}.${prop}().`);
+            }
+            if (spec.readProps?.includes(prop) || spec.writableProps?.includes(prop)) {
+                return state.wrap(value);
+            }
+            throw denied(`cannot access figma.${name}.${prop}.`);
+        },
+        set(_target: any, prop: string | symbol, newValue: any) {
+            if (typeof prop === "symbol" || !spec.writableProps?.includes(prop)) {
+                throw denied(`cannot set figma.${name}.${String(prop)}.`);
+            }
+            spec.propGuard?.(prop, newValue);
+            target[prop] = unwrapHostArg(newValue);
+            return true;
+        },
+        defineProperty() {
+            throw denied(`cannot define property on figma.${name}.`);
+        },
+        deleteProperty() {
+            throw denied(`cannot delete property on figma.${name}.`);
+        },
+    });
+}
+
+function registerEvent(
+    state: FacadeState,
+    target: any,
+    label: string,
+    method: "on" | "once",
+    type: any,
+    callback: any,
+): void {
+    if (typeof callback !== "function") {
+        throw new Error(`figma.${label}.${method} requires a callback function`);
+    }
+    const entry: EventRegistration = { target, type, original: callback, wrapped: () => undefined };
+    entry.wrapped = (...args: any[]) => {
+        if (method === "once") {
+            const idx = state.events.indexOf(entry);
+            if (idx >= 0) state.events.splice(idx, 1);
+        }
+        return callback(...args.map((a) => state.wrap(a)));
+    };
+    state.events.push(entry);
+    target[method](type, entry.wrapped);
+}
+
+function unregisterEvent(state: FacadeState, target: any, type: any, callback: any): void {
+    const idx = state.events.findIndex((e) => e.target === target && e.type === type && e.original === callback);
+    if (idx < 0) return;
+    const [entry] = state.events.splice(idx, 1);
+    try {
+        target.off(type, entry.wrapped);
+    } catch { /* best effort */ }
+}
+
+function cleanupEvents(state: FacadeState): void {
+    const remaining = state.events.splice(0, state.events.length);
+    for (const entry of remaining) {
+        try {
+            entry.target.off(entry.type, entry.wrapped);
+        } catch { /* best effort */ }
+    }
+}
+
 /**
  * Builds the permission-guarded `figma` facade handed to the script.
  */
@@ -494,6 +788,7 @@ export function createScriptFigma(figmaApi: any, write?: ScriptWriteContext): an
         seen: new WeakMap(),
         write,
         figmaApi,
+        events: [],
         wrap: (value: any): any => wrapValue(value),
     };
 
@@ -542,6 +837,7 @@ export function createScriptFigma(figmaApi: any, write?: ScriptWriteContext): an
     const variablesProxy = new Proxy({}, {
         get(_target: any, prop: string | symbol) {
             if (typeof prop === "symbol") return undefined;
+            if (prop === "then") return undefined;
             const value = figmaApi.variables[prop];
             if (typeof value === "function") {
                 if (READONLY_VARIABLES_METHODS.has(prop) || VARIABLES_PURE_METHODS.has(prop)) {
@@ -574,15 +870,171 @@ export function createScriptFigma(figmaApi: any, write?: ScriptWriteContext): an
         },
     });
 
-    return new Proxy({}, {
+    const namespaceProxies: Record<string, any> = {};
+
+    function getNamespaceProxy(prop: string): any {
+        if (Object.prototype.hasOwnProperty.call(namespaceProxies, prop)) {
+            return namespaceProxies[prop];
+        }
+        const target = figmaApi[prop];
+        const optional = prop === "textreview" || prop === "timer" || prop === "vscode"
+            || prop === "buzz" || prop === "motion" || prop === "payments"
+            || prop === "devResources" || prop === "codegen" || prop === "parameters";
+        if (!target || typeof target !== "object") {
+            if (optional) return undefined;
+            throw denied(`figma.${prop} is not available.`);
+        }
+        let proxy: any;
+        switch (prop) {
+            case "viewport":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readProps: ["center", "zoom", "bounds", "slidesView", "canvasView"],
+                    writableProps: ["center", "zoom"],
+                    readMethods: ["scrollAndZoomIntoView"],
+                });
+                break;
+            case "util":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readMethods: ["rgb", "rgba", "solidPaint", "normalizeMarkdown"],
+                });
+                break;
+            case "constants":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readProps: ["colors"],
+                });
+                break;
+            case "clientStorage":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readMethods: ["getAsync", "keysAsync"],
+                    writeMethods: {
+                        setAsync: (args) => {
+                            if (args[0] === "settings") throw denied("cannot modify plugin settings key 'settings'.");
+                        },
+                        deleteAsync: (args) => {
+                            if (args[0] === "settings") throw denied("cannot delete plugin settings key 'settings'.");
+                        },
+                    },
+                });
+                break;
+            case "teamLibrary":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readMethods: ["getAvailableLibraryVariableCollectionsAsync", "getVariablesInLibraryCollectionAsync"],
+                });
+                break;
+            case "annotations":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readMethods: ["getAnnotationCategoriesAsync", "getAnnotationCategoryByIdAsync"],
+                    writeMethods: {
+                        addAnnotationCategoryAsync: () => assertDocumentEditAllowed(state, "add annotation categories"),
+                    },
+                });
+                break;
+            case "motion":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readProps: ["playheadPosition"],
+                    readMethods: ["figmaAnimationStyles", "physicalSpringToNormalized"],
+                });
+                break;
+            case "payments":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readProps: ["status"],
+                    readMethods: [
+                        "getUserFirstRanSecondsAgo",
+                        "initiateCheckoutAsync",
+                        "requestCheckout",
+                        "getPluginPaymentTokenAsync",
+                        "setPaymentStatusInDevelopment",
+                    ],
+                });
+                break;
+            case "codegen":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readProps: ["preferences"],
+                    readMethods: ["refresh", "on", "once", "off"],
+                });
+                break;
+            case "devResources":
+                proxy = createNamespaceProxy(state, prop, target, { readMethods: ["on", "once", "off"] });
+                break;
+            case "parameters":
+                proxy = createNamespaceProxy(state, prop, target, { readMethods: ["on", "once", "off"] });
+                break;
+            case "textreview":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readProps: ["isEnabled"],
+                    readMethods: ["requestToBeEnabledAsync", "requestToBeDisabledAsync"],
+                });
+                break;
+            case "timer":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readProps: ["remaining", "total", "state"],
+                    readMethods: ["pause", "resume", "start", "stop"],
+                });
+                break;
+            case "vscode":
+                proxy = createNamespaceProxy(state, prop, target, {});
+                break;
+            case "buzz":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readMethods: ["getBuzzAssetTypeForNode", "getTextContent", "getMediaContent"],
+                    writeMethods: {
+                        createFrame: () => assertCreationAllowed(state),
+                        createInstance: () => assertCreationAllowed(state),
+                        setBuzzAssetTypeForNode: (args) => {
+                            assertNodeWrite(state, unwrapHostArg(args[0]), {});
+                        },
+                        smartResize: (args) => {
+                            assertNodeWrite(state, unwrapHostArg(args[0]), { instance: "resized" });
+                        },
+                    },
+                });
+                break;
+            case "ui":
+                proxy = createNamespaceProxy(state, prop, target, {
+                    readMethods: ["show", "hide", "resize", "reposition", "getPosition", "postMessage", "on", "once", "off"],
+                    blockedMethods: {
+                        close: "figma.ui.close() would close the MCP plugin UI and disconnect the bridge.",
+                    },
+                    blockedProps: {
+                        onmessage: "cannot access figma.ui.onmessage.",
+                    },
+                });
+                break;
+            default:
+                throw denied(`cannot access figma.${prop}.`);
+        }
+        namespaceProxies[prop] = proxy;
+        return proxy;
+    }
+
+    const requireEdit = () => assertDocumentEditAllowed(state, "edit document");
+
+    const facade = new Proxy({}, {
         get(_target: any, prop: string | symbol) {
             if (typeof prop === "symbol") return undefined;
+            if (prop === "then") return undefined;
             if (prop === "variables") return variablesProxy;
+            if (prop === "viewport" || prop === "util" || prop === "constants" || prop === "clientStorage"
+                || prop === "teamLibrary" || prop === "annotations" || prop === "motion"
+                || prop === "payments" || prop === "codegen" || prop === "devResources"
+                || prop === "parameters" || prop === "textreview" || prop === "timer"
+                || prop === "vscode" || prop === "buzz" || prop === "ui") {
+                return getNamespaceProxy(prop);
+            }
             const value = figmaApi[prop];
+            if (value === undefined) return undefined;
             if (typeof value === "function") {
                 if (READONLY_FIGMA_METHODS.has(prop)) {
                     return (...args: any[]) => {
-                        const out = value.apply(figmaApi, args);
+                        const out = value.apply(figmaApi, args.map(unwrapHostArg));
+                        if (isThenable(out)) return out.then((v: any) => wrapValue(v));
+                        return wrapValue(out);
+                    };
+                }
+                if (EDIT_REQUIRED_FIGMA_METHODS.has(prop)) {
+                    return (...args: any[]) => {
+                        requireEdit();
+                        const out = value.apply(figmaApi, args.map(unwrapHostArg));
                         if (isThenable(out)) return out.then((v: any) => wrapValue(v));
                         return wrapValue(out);
                     };
@@ -608,7 +1060,7 @@ export function createScriptFigma(figmaApi: any, write?: ScriptWriteContext): an
                         assertParentWrite(state, unwrapHostArg(args[1]), "grouped under");
                         const nodes = Array.isArray(args[0]) ? args[0].map(unwrapHostArg) : [];
                         for (const node of nodes) {
-                            if (prop === "group") {
+                            if (prop === "group" || prop === "transformGroup") {
                                 assertNodeWrite(state, node, { instance: "grouped" });
                             } else if (prop === "flatten") {
                                 assertNodeWrite(state, node, { scopeRoot: true, instance: "flattened" });
@@ -639,13 +1091,37 @@ export function createScriptFigma(figmaApi: any, write?: ScriptWriteContext): an
                         return wrapValue(out);
                     };
                 }
-                if (prop === "loadFontAsync") {
+                if (prop === "notify") {
                     return (...args: any[]) => {
-                        if (!write?.allowEditNode && !write?.allowEditStyle) {
-                            throw codedError("READ_ONLY_MODE", ERRORS.READ_ONLY_MODE);
+                        const handler = value.apply(figmaApi, args);
+                        if (handler && typeof handler.cancel === "function") {
+                            return { cancel: () => handler.cancel() };
                         }
-                        return value.apply(figmaApi, args);
+                        return handler;
                     };
+                }
+                if (prop === "openExternal") {
+                    return (...args: any[]) => {
+                        const url = args[0];
+                        if (typeof url !== "string" || !/^https?:\/\//i.test(url)) {
+                            throw denied("openExternal only allows http(s) URLs.");
+                        }
+                        return value.apply(figmaApi, [url]);
+                    };
+                }
+                if (prop === "on" || prop === "once" || prop === "off") {
+                    return (...args: any[]) => {
+                        if (prop === "off") {
+                            return unregisterEvent(state, figmaApi, args[0], args[1]);
+                        }
+                        return registerEvent(state, figmaApi, "figma", prop as "on" | "once", args[0], args[1]);
+                    };
+                }
+                if (prop === "showUI") {
+                    throw denied("figma.showUI() would replace the MCP plugin UI and disconnect the bridge.");
+                }
+                if (prop === "closePlugin") {
+                    throw denied("figma.closePlugin() would close the plugin and disconnect the bridge; use the plugin UI instead.");
                 }
                 throw denied(`cannot call figma.${prop}().`);
             }
@@ -654,8 +1130,12 @@ export function createScriptFigma(figmaApi: any, write?: ScriptWriteContext): an
             }
             return wrapValue(value);
         },
-        set() {
-            throw denied("cannot set figma.");
+        set(_target: any, prop: string | symbol, value: any) {
+            if (prop === "skipInvisibleInstanceChildren" && typeof value === "boolean") {
+                figmaApi.skipInvisibleInstanceChildren = value;
+                return true;
+            }
+            throw denied(`cannot set figma.${String(prop)}.`);
         },
         defineProperty() {
             throw denied("cannot define property on figma.");
@@ -664,6 +1144,8 @@ export function createScriptFigma(figmaApi: any, write?: ScriptWriteContext): an
             throw denied("cannot delete property on figma.");
         },
     });
+    FACADE_STATE.set(facade, state);
+    return facade;
 }
 
 export async function runFigmaScript(
@@ -700,6 +1182,9 @@ export async function runFigmaScript(
         debug: (...args: any[]) => pushLog("debug", args),
     };
 
+    // 暴露给事件清理用的 state：createScriptFigma 内部会复用同一个 figmaApi，
+    // 这里通过包装 globalThis 事件无法拿到内部 state，因此在 createScriptFigma
+    // 外部维护清理由 createScriptFigma 返回的代理完成：见下方 facadeCleanup。
     const scriptFigma = createScriptFigma(figmaApi, options.write);
     // Shadow globalThis so `globalThis.figma` resolves to the same guarded facade.
     const globalObj: any = typeof globalThis !== "undefined" ? globalThis : {};
@@ -735,7 +1220,16 @@ export async function runFigmaScript(
         return { ...serializeResult(raw, maxResultBytes), logs };
     } finally {
         if (timer !== undefined) clearTimeout(timer);
+        cleanupEventsForFacade(scriptFigma);
     }
+}
+
+// 清理在脚本结束后执行：事件监听统一在 finally 里注销。
+const FACADE_STATE = new WeakMap<object, FacadeState>();
+
+function cleanupEventsForFacade(facade: any): void {
+    const state = FACADE_STATE.get(facade);
+    if (state) cleanupEvents(state);
 }
 
 function serializeResult(raw: any, maxResultBytes: number): { result: any; truncated: boolean } {
@@ -783,7 +1277,7 @@ function sanitizeValue(value: any, seen: WeakSet<object>): any {
     const hostSource = HOST_PROXY_SOURCE.get(value);
     if (hostSource) {
         const summary: Record<string, any> = {};
-        for (const key of ["id", "name", "type"]) {
+        for (const key of ["id", "name", "type", "hash"]) {
             try {
                 const raw = hostSource[key];
                 if (typeof raw === "string") summary[key] = raw;

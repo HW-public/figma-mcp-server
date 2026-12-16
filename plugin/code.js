@@ -1516,13 +1516,46 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
   var MAX_LOG_ENTRY_CHARS = 1e3;
   var READONLY_FIGMA_METHODS = /* @__PURE__ */ new Set([
     "getNodeByIdAsync",
+    "getNodeById",
     "getStyleByIdAsync",
+    "getStyleById",
     "getLocalPaintStylesAsync",
+    "getLocalPaintStyles",
     "getLocalTextStylesAsync",
+    "getLocalTextStyles",
     "getLocalEffectStylesAsync",
+    "getLocalEffectStyles",
     "getLocalGridStylesAsync",
+    "getLocalGridStyles",
     "getLocalCustomAnimationStylesAsync",
-    "listAvailableFontsAsync"
+    "getLocalCustomAnimationStyles",
+    "listAvailableFontsAsync",
+    "getFontFamilyVariationAxes",
+    "listAvailableShaders",
+    "loadAllPagesAsync",
+    "getSelectionColors",
+    "getImageByHash",
+    "getFileThumbnailNode",
+    "getFileThumbnailNodeAsync",
+    "getCanvasGrid",
+    "getSlideGrid",
+    "base64Encode",
+    "base64Decode",
+    "loadFontAsync",
+    "loadBrushesAsync"
+  ]);
+  var EDIT_REQUIRED_FIGMA_METHODS = /* @__PURE__ */ new Set([
+    "saveVersionHistoryAsync",
+    "setFileThumbnailNodeAsync",
+    "setSlideGrid",
+    "setCanvasGrid",
+    "moveNodesToCoord",
+    "commitUndo",
+    "triggerUndo",
+    "importComponentByKeyAsync",
+    "importComponentSetByKeyAsync",
+    "importStyleByKeyAsync",
+    "importShaderById"
   ]);
   var READONLY_FIGMA_PROPS = /* @__PURE__ */ new Set([
     "root",
@@ -1530,13 +1563,25 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     "apiVersion",
     "editorType",
     "mode",
-    "mixed"
+    "mixed",
+    "command",
+    "pluginId",
+    "widgetId",
+    "fileKey",
+    "hasMissingFont",
+    "currentUser",
+    "activeUsers",
+    "skipInvisibleInstanceChildren"
   ]);
   var READONLY_VARIABLES_METHODS = /* @__PURE__ */ new Set([
     "getVariableByIdAsync",
+    "getVariableById",
     "getVariableCollectionByIdAsync",
+    "getVariableCollectionById",
     "getLocalVariablesAsync",
-    "getLocalVariableCollectionsAsync"
+    "getLocalVariables",
+    "getLocalVariableCollectionsAsync",
+    "getLocalVariableCollections"
   ]);
   var VARIABLES_PURE_METHODS = /* @__PURE__ */ new Set([
     "createVariableAlias",
@@ -1556,17 +1601,37 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     "findOne",
     "findAllWithCriteria",
     "findOneWithCriteria",
+    "findChildren",
+    "findChild",
+    "findWidgetNodesByWidgetId",
     "getMainComponentAsync",
     "getInstancesAsync",
     "getStyledTextSegments",
     "exportAsync",
     "toJSON",
+    "toString",
     "getPluginData",
     "getSharedPluginData",
+    "getPluginDataKeys",
+    "getSharedPluginDataKeys",
+    "getRelaunchData",
     "getPublishStatusAsync",
     "getStyleConsumersAsync",
-    "resolveForConsumer"
+    "getDevResourcesAsync",
+    "getMeasurements",
+    "getMeasurementsForNode",
+    "getSlideTransition",
+    "getCSSAsync",
+    "getTopLevelFrame",
+    "getBytesAsync",
+    "getSizeAsync",
+    "getAuthorAsync",
+    "getTextAsync",
+    "cellAt",
+    "resolveForConsumer",
+    "valuesByModeForCollectionAsync"
   ]);
+  var CALLBACK_HOST_METHODS = /* @__PURE__ */ new Set(["findAll", "findOne", "findChildren", "findChild"]);
   var READONLY_PROPERTY_KEYS = /* @__PURE__ */ new Set([
     "id",
     "parent",
@@ -1581,8 +1646,40 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     "variableIds",
     "defaultModeId",
     "isExtension",
-    "mainComponent",
-    "instances"
+    "instances",
+    "overrides",
+    "componentProperties",
+    "componentPropertyDefinitions",
+    "variantProperties",
+    "exposedInstances",
+    "boundVariables",
+    "inferredVariables",
+    "resolvedVariableModes",
+    "valuesByMode",
+    "codeSyntax",
+    "variableOverrides",
+    "parentVariableCollectionId",
+    "rootVariableCollectionId",
+    "detachedInfo",
+    "absoluteBoundingBox",
+    "absoluteRenderBounds",
+    "absoluteTransform",
+    "fillGeometry",
+    "strokeGeometry",
+    "overlayPositionType",
+    "overlayBackground",
+    "overlayBackgroundInteraction",
+    "variantGroupProperties",
+    "defaultVariant",
+    "widgetId",
+    "widgetSyncedState",
+    "embedData",
+    "linkUnfurlData",
+    "mediaData",
+    "limitViolations",
+    "isPageDivider",
+    "prototypeStartNode",
+    "isAsset"
   ]);
   var NODE_WRITE_METHODS = /* @__PURE__ */ new Map([
     ["remove", { scopeRoot: true, instance: "deleted" }],
@@ -1591,7 +1688,11 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     ["rescale", { instance: "resized" }],
     ["clone", { instance: "cloned" }],
     ["createInstance", {}],
+    ["createSlot", {}],
     ["setBoundVariable", {}],
+    ["setFillsAsync", {}],
+    ["setStrokesAsync", {}],
+    ["setVectorNetworkAsync", {}],
     ["setReactionsAsync", {}],
     ["setPluginData", {}],
     ["setSharedPluginData", {}],
@@ -1615,7 +1716,35 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     ["removeOverrides", {}],
     ["addComponentProperty", {}],
     ["editComponentProperty", {}],
-    ["deleteComponentProperty", {}]
+    ["deleteComponentProperty", {}],
+    ["lockAspectRatio", {}],
+    ["unlockAspectRatio", {}],
+    ["setGridChildPosition", {}],
+    ["setSlideTransition", {}],
+    ["reorderRows", {}],
+    ["reorderColumns", {}],
+    ["insertRow", {}],
+    ["insertColumn", {}],
+    ["removeRow", {}],
+    ["removeColumn", {}],
+    ["moveRow", {}],
+    ["moveColumn", {}],
+    ["resetSlot", {}],
+    ["addDevResourceAsync", {}],
+    ["editDevResourceAsync", {}],
+    ["deleteDevResourceAsync", {}],
+    ["setDevResourcePreviewAsync", {}],
+    ["applyAnimationStyle", {}],
+    ["removeAnimationStyle", {}],
+    ["applyManualKeyframeTrack", {}],
+    ["removeManualKeyframeTrack", {}],
+    ["setTimelineDuration", {}],
+    ["cloneWidget", {}],
+    ["setWidgetSyncedState", {}],
+    ["outlineStroke", {}],
+    ["addMeasurement", {}],
+    ["editMeasurement", {}],
+    ["deleteMeasurement", {}]
   ]);
   var NODE_TEXT_WRITE_METHODS = /* @__PURE__ */ new Set([
     "insertCharacters",
@@ -1662,6 +1791,14 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     "extend",
     "removeOverridesForVariable"
   ]);
+  var STYLE_WRITE_METHODS = /* @__PURE__ */ new Set([
+    "remove",
+    "setBoundVariable",
+    "addAnimationEntryAsync",
+    "removeAnimationEntry"
+  ]);
+  var ANNOTATION_CATEGORY_WRITE_METHODS = /* @__PURE__ */ new Set(["setColor", "setLabel", "remove"]);
+  var ANNOTATION_CATEGORY_PROPS = /* @__PURE__ */ new Set(["id", "label", "color", "isPreset"]);
   var FIGMA_NODE_CREATORS = /* @__PURE__ */ new Set([
     "createRectangle",
     "createLine",
@@ -1684,7 +1821,16 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     "createBooleanOperation",
     "createComponentFromNode",
     "createImage",
-    "createImageAsync"
+    "createImageAsync",
+    "createPage",
+    "createPageDivider",
+    "createSlide",
+    "createSlideRow",
+    "createCanvasRow",
+    "createNodeFromJSXAsync",
+    "createVideoAsync",
+    "createLinkPreviewAsync",
+    "createGif"
   ]);
   var FIGMA_STYLE_CREATORS = /* @__PURE__ */ new Set([
     "createPaintStyle",
@@ -1700,7 +1846,8 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     "union",
     "subtract",
     "intersect",
-    "exclude"
+    "exclude",
+    "transformGroup"
   ]);
   var HOST_PROXY_SOURCE = /* @__PURE__ */ new WeakMap();
   function denied(message) {
@@ -1762,6 +1909,13 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
       ));
     }
   }
+  function assertDocumentEditAllowed(state2, action) {
+    var _a;
+    if (!((_a = state2.write) == null ? void 0 : _a.allowEditNode)) {
+      throw codedError("READ_ONLY_MODE", ERRORS.READ_ONLY_MODE);
+    }
+    void action;
+  }
   function assertVariableWrite(state2, asset) {
     var _a;
     if (!((_a = state2.write) == null ? void 0 : _a.allowEditVariable)) {
@@ -1812,14 +1966,26 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
   function detectHostKind(api) {
     if (!api || typeof api !== "object") return null;
     if (typeof api.getStyleConsumersAsync === "function") return "style";
+    if (typeof api.setColor === "function" && typeof api.setLabel === "function" && typeof api.isPreset === "boolean") {
+      return "annotationCategory";
+    }
+    if (typeof api.getBytesAsync === "function" && typeof api.hash === "string" && !("type" in api)) {
+      return "image";
+    }
     if (typeof api.setValueForMode === "function" && "variableCollectionId" in api) return "variable";
-    if (typeof api.addMode === "function" && "variableIds" in api && "modes" in api) return "collection";
-    const isNode = typeof api.id === "string" && (typeof api.type === "string" || typeof api.name === "string") || typeof api.getPluginData === "function";
+    if (typeof api.removeMode === "function" && "variableIds" in api && "modes" in api) return "collection";
+    const isTextSublayer = typeof api.getRangeFontSize === "function";
+    const isNode = typeof api.id === "string" && (typeof api.type === "string" || typeof api.name === "string") || typeof api.getPluginData === "function" || isTextSublayer;
     return isNode ? "node" : null;
+  }
+  function isReadonlyHostMethod(prop) {
+    if (READONLY_HOST_METHODS.has(prop)) return true;
+    if (prop.startsWith("getRange")) return true;
+    return false;
   }
   function guardNodeMethod(state2, api, prop, rawArgs = []) {
     var _a, _b;
-    if (prop === "appendChild" || prop === "insertChild") {
+    if (prop === "appendChild" || prop === "insertChild" || prop === "appendChildAt") {
       assertParentWrite(state2, api, "inserted into");
       const child = rawArgs[prop === "insertChild" ? 1 : 0];
       if (child) {
@@ -1838,7 +2004,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
       if (prop === "clone" && api.parent) {
         assertParentWrite(state2, api.parent, "appended to");
       }
-      if (prop === "createInstance") {
+      if (prop === "createInstance" || prop === "createSlot") {
         assertCreationAllowed(state2);
       }
       return true;
@@ -1854,6 +2020,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
       get(_target, prop) {
         var _a, _b, _c, _d;
         if (typeof prop === "symbol") return void 0;
+        if (prop === "then") return void 0;
         const value = api[prop];
         if (prop === "toJSON") {
           if (typeof value === "function") {
@@ -1862,14 +2029,18 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
           return void 0;
         }
         if (typeof value === "function") {
-          if (READONLY_HOST_METHODS.has(prop)) {
-            if (prop === "findAll" || prop === "findOne") {
+          if (isReadonlyHostMethod(prop)) {
+            if (CALLBACK_HOST_METHODS.has(prop)) {
               return (cb, ...rest) => {
                 const wrappedCb = typeof cb === "function" ? (node) => cb(state2.wrap(node)) : cb;
-                return state2.wrap(value.apply(api, [wrappedCb, ...rest]));
+                return state2.wrap(value.apply(api, [wrappedCb, ...rest.map(unwrapHostArg)]));
               };
             }
-            return (...args) => state2.wrap(value.apply(api, args));
+            return (...args) => {
+              const out = value.apply(api, args.map(unwrapHostArg));
+              if (isThenable(out)) return out.then((v) => state2.wrap(v));
+              return state2.wrap(out);
+            };
           }
           if (kind === "node") {
             if (!guardNodeMethod(state2, api, prop)) {
@@ -1879,8 +2050,10 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
             assertVariableWrite(state2, api);
           } else if (kind === "collection" && COLLECTION_WRITE_METHODS.has(prop)) {
             assertVariableWrite(state2, api);
-          } else if (kind === "style" && prop === "remove") {
+          } else if (kind === "style" && STYLE_WRITE_METHODS.has(prop)) {
             assertStyleWrite(state2, api);
+          } else if (kind === "annotationCategory" && ANNOTATION_CATEGORY_WRITE_METHODS.has(prop)) {
+            assertDocumentEditAllowed(state2, "modify annotation categories");
           } else {
             throw denied(`cannot call method '${prop}' on ${kind} '${(_d = (_c = api.name) != null ? _c : api.id) != null ? _d : ""}'.`);
           }
@@ -1891,6 +2064,12 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
             return state2.wrap(out);
           };
         }
+        if (kind === "annotationCategory") {
+          if (!ANNOTATION_CATEGORY_PROPS.has(prop)) {
+            throw denied(`cannot access '${prop}' on annotation category.`);
+          }
+          return state2.wrap(value);
+        }
         return state2.wrap(value);
       },
       set(_target, prop, newValue) {
@@ -1898,11 +2077,19 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
           throw denied(`cannot set property '${String(prop)}' on a ${kind} object.`);
         }
         if (kind === "node") {
+          if (prop === "selection" || prop === "selectedTextRange") {
+            api[prop] = unwrapHostArg(newValue);
+            return true;
+          }
           assertNodeWrite(state2, api, {});
         } else if (kind === "variable" || kind === "collection") {
           assertVariableWrite(state2, api);
         } else if (kind === "style") {
           assertStyleWrite(state2, api);
+        } else if (kind === "annotationCategory") {
+          throw denied(`cannot set property '${String(prop)}' on an annotation category; use setLabel()/setColor().`);
+        } else {
+          throw denied(`cannot set property '${String(prop)}' on a ${kind} object.`);
         }
         api[prop] = unwrapHostArg(newValue);
         return true;
@@ -1920,11 +2107,109 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
   function isThenable(value) {
     return !!value && (typeof value === "object" || typeof value === "function") && typeof value.then === "function";
   }
+  function createNamespaceProxy(state2, name, target, spec) {
+    const invoke = (fn, args) => {
+      const out = fn.apply(target, args.map(unwrapHostArg));
+      if (isThenable(out)) return out.then((v) => state2.wrap(v));
+      return state2.wrap(out);
+    };
+    return new Proxy({}, {
+      get(_target, prop) {
+        var _a, _b, _c, _d, _e;
+        if (typeof prop === "symbol") return void 0;
+        if (prop === "then") return void 0;
+        if (spec.blockedProps && Object.prototype.hasOwnProperty.call(spec.blockedProps, prop)) {
+          throw denied(spec.blockedProps[prop]);
+        }
+        const value = target[prop];
+        if (value === void 0) return void 0;
+        if (typeof value === "function") {
+          if (prop === "on" || prop === "once" || prop === "off") {
+            if ((_a = spec.readMethods) == null ? void 0 : _a.includes(prop)) {
+              return (...args) => {
+                if (prop === "off") {
+                  return unregisterEvent(state2, target, args[0], args[1]);
+                }
+                return registerEvent(state2, target, name, prop, args[0], args[1]);
+              };
+            }
+          }
+          if ((_b = spec.readMethods) == null ? void 0 : _b.includes(prop)) {
+            return (...args) => invoke(value, args);
+          }
+          if (spec.blockedMethods && Object.prototype.hasOwnProperty.call(spec.blockedMethods, prop)) {
+            throw denied(spec.blockedMethods[prop]);
+          }
+          const guard = (_c = spec.writeMethods) == null ? void 0 : _c[prop];
+          if (guard) {
+            return (...args) => {
+              guard(args);
+              return invoke(value, args);
+            };
+          }
+          throw denied(`cannot call figma.${name}.${prop}().`);
+        }
+        if (((_d = spec.readProps) == null ? void 0 : _d.includes(prop)) || ((_e = spec.writableProps) == null ? void 0 : _e.includes(prop))) {
+          return state2.wrap(value);
+        }
+        throw denied(`cannot access figma.${name}.${prop}.`);
+      },
+      set(_target, prop, newValue) {
+        var _a, _b;
+        if (typeof prop === "symbol" || !((_a = spec.writableProps) == null ? void 0 : _a.includes(prop))) {
+          throw denied(`cannot set figma.${name}.${String(prop)}.`);
+        }
+        (_b = spec.propGuard) == null ? void 0 : _b.call(spec, prop, newValue);
+        target[prop] = unwrapHostArg(newValue);
+        return true;
+      },
+      defineProperty() {
+        throw denied(`cannot define property on figma.${name}.`);
+      },
+      deleteProperty() {
+        throw denied(`cannot delete property on figma.${name}.`);
+      }
+    });
+  }
+  function registerEvent(state2, target, label, method, type, callback) {
+    if (typeof callback !== "function") {
+      throw new Error(`figma.${label}.${method} requires a callback function`);
+    }
+    const entry = { target, type, original: callback, wrapped: () => void 0 };
+    entry.wrapped = (...args) => {
+      if (method === "once") {
+        const idx = state2.events.indexOf(entry);
+        if (idx >= 0) state2.events.splice(idx, 1);
+      }
+      return callback(...args.map((a) => state2.wrap(a)));
+    };
+    state2.events.push(entry);
+    target[method](type, entry.wrapped);
+  }
+  function unregisterEvent(state2, target, type, callback) {
+    const idx = state2.events.findIndex((e) => e.target === target && e.type === type && e.original === callback);
+    if (idx < 0) return;
+    const [entry] = state2.events.splice(idx, 1);
+    try {
+      target.off(type, entry.wrapped);
+    } catch (e) {
+    }
+  }
+  function cleanupEvents(state2) {
+    const remaining = state2.events.splice(0, state2.events.length);
+    for (const entry of remaining) {
+      try {
+        entry.target.off(entry.type, entry.wrapped);
+      } catch (e) {
+      }
+    }
+  }
   function createScriptFigma(figmaApi, write) {
     const state2 = {
       seen: /* @__PURE__ */ new WeakMap(),
       write,
       figmaApi,
+      events: [],
       wrap: (value) => wrapValue(value)
     };
     function wrapValue(value, depth = 0) {
@@ -1978,6 +2263,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     const variablesProxy = new Proxy({}, {
       get(_target, prop) {
         if (typeof prop === "symbol") return void 0;
+        if (prop === "then") return void 0;
         const value = figmaApi.variables[prop];
         if (typeof value === "function") {
           if (READONLY_VARIABLES_METHODS.has(prop) || VARIABLES_PURE_METHODS.has(prop)) {
@@ -2009,15 +2295,162 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
         throw denied("cannot delete property on figma.variables.");
       }
     });
-    return new Proxy({}, {
+    const namespaceProxies = {};
+    function getNamespaceProxy(prop) {
+      if (Object.prototype.hasOwnProperty.call(namespaceProxies, prop)) {
+        return namespaceProxies[prop];
+      }
+      const target = figmaApi[prop];
+      const optional = prop === "textreview" || prop === "timer" || prop === "vscode" || prop === "buzz" || prop === "motion" || prop === "payments" || prop === "devResources" || prop === "codegen" || prop === "parameters";
+      if (!target || typeof target !== "object") {
+        if (optional) return void 0;
+        throw denied(`figma.${prop} is not available.`);
+      }
+      let proxy;
+      switch (prop) {
+        case "viewport":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readProps: ["center", "zoom", "bounds", "slidesView", "canvasView"],
+            writableProps: ["center", "zoom"],
+            readMethods: ["scrollAndZoomIntoView"]
+          });
+          break;
+        case "util":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readMethods: ["rgb", "rgba", "solidPaint", "normalizeMarkdown"]
+          });
+          break;
+        case "constants":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readProps: ["colors"]
+          });
+          break;
+        case "clientStorage":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readMethods: ["getAsync", "keysAsync"],
+            writeMethods: {
+              setAsync: (args) => {
+                if (args[0] === "settings") throw denied("cannot modify plugin settings key 'settings'.");
+              },
+              deleteAsync: (args) => {
+                if (args[0] === "settings") throw denied("cannot delete plugin settings key 'settings'.");
+              }
+            }
+          });
+          break;
+        case "teamLibrary":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readMethods: ["getAvailableLibraryVariableCollectionsAsync", "getVariablesInLibraryCollectionAsync"]
+          });
+          break;
+        case "annotations":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readMethods: ["getAnnotationCategoriesAsync", "getAnnotationCategoryByIdAsync"],
+            writeMethods: {
+              addAnnotationCategoryAsync: () => assertDocumentEditAllowed(state2, "add annotation categories")
+            }
+          });
+          break;
+        case "motion":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readProps: ["playheadPosition"],
+            readMethods: ["figmaAnimationStyles", "physicalSpringToNormalized"]
+          });
+          break;
+        case "payments":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readProps: ["status"],
+            readMethods: [
+              "getUserFirstRanSecondsAgo",
+              "initiateCheckoutAsync",
+              "requestCheckout",
+              "getPluginPaymentTokenAsync",
+              "setPaymentStatusInDevelopment"
+            ]
+          });
+          break;
+        case "codegen":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readProps: ["preferences"],
+            readMethods: ["refresh", "on", "once", "off"]
+          });
+          break;
+        case "devResources":
+          proxy = createNamespaceProxy(state2, prop, target, { readMethods: ["on", "once", "off"] });
+          break;
+        case "parameters":
+          proxy = createNamespaceProxy(state2, prop, target, { readMethods: ["on", "once", "off"] });
+          break;
+        case "textreview":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readProps: ["isEnabled"],
+            readMethods: ["requestToBeEnabledAsync", "requestToBeDisabledAsync"]
+          });
+          break;
+        case "timer":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readProps: ["remaining", "total", "state"],
+            readMethods: ["pause", "resume", "start", "stop"]
+          });
+          break;
+        case "vscode":
+          proxy = createNamespaceProxy(state2, prop, target, {});
+          break;
+        case "buzz":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readMethods: ["getBuzzAssetTypeForNode", "getTextContent", "getMediaContent"],
+            writeMethods: {
+              createFrame: () => assertCreationAllowed(state2),
+              createInstance: () => assertCreationAllowed(state2),
+              setBuzzAssetTypeForNode: (args) => {
+                assertNodeWrite(state2, unwrapHostArg(args[0]), {});
+              },
+              smartResize: (args) => {
+                assertNodeWrite(state2, unwrapHostArg(args[0]), { instance: "resized" });
+              }
+            }
+          });
+          break;
+        case "ui":
+          proxy = createNamespaceProxy(state2, prop, target, {
+            readMethods: ["show", "hide", "resize", "reposition", "getPosition", "postMessage", "on", "once", "off"],
+            blockedMethods: {
+              close: "figma.ui.close() would close the MCP plugin UI and disconnect the bridge."
+            },
+            blockedProps: {
+              onmessage: "cannot access figma.ui.onmessage."
+            }
+          });
+          break;
+        default:
+          throw denied(`cannot access figma.${prop}.`);
+      }
+      namespaceProxies[prop] = proxy;
+      return proxy;
+    }
+    const requireEdit = () => assertDocumentEditAllowed(state2, "edit document");
+    const facade = new Proxy({}, {
       get(_target, prop) {
         if (typeof prop === "symbol") return void 0;
+        if (prop === "then") return void 0;
         if (prop === "variables") return variablesProxy;
+        if (prop === "viewport" || prop === "util" || prop === "constants" || prop === "clientStorage" || prop === "teamLibrary" || prop === "annotations" || prop === "motion" || prop === "payments" || prop === "codegen" || prop === "devResources" || prop === "parameters" || prop === "textreview" || prop === "timer" || prop === "vscode" || prop === "buzz" || prop === "ui") {
+          return getNamespaceProxy(prop);
+        }
         const value = figmaApi[prop];
+        if (value === void 0) return void 0;
         if (typeof value === "function") {
           if (READONLY_FIGMA_METHODS.has(prop)) {
             return (...args) => {
-              const out = value.apply(figmaApi, args);
+              const out = value.apply(figmaApi, args.map(unwrapHostArg));
+              if (isThenable(out)) return out.then((v) => wrapValue(v));
+              return wrapValue(out);
+            };
+          }
+          if (EDIT_REQUIRED_FIGMA_METHODS.has(prop)) {
+            return (...args) => {
+              requireEdit();
+              const out = value.apply(figmaApi, args.map(unwrapHostArg));
               if (isThenable(out)) return out.then((v) => wrapValue(v));
               return wrapValue(out);
             };
@@ -2043,7 +2476,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
               assertParentWrite(state2, unwrapHostArg(args[1]), "grouped under");
               const nodes = Array.isArray(args[0]) ? args[0].map(unwrapHostArg) : [];
               for (const node of nodes) {
-                if (prop === "group") {
+                if (prop === "group" || prop === "transformGroup") {
                   assertNodeWrite(state2, node, { instance: "grouped" });
                 } else if (prop === "flatten") {
                   assertNodeWrite(state2, node, { scopeRoot: true, instance: "flattened" });
@@ -2074,13 +2507,37 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
               return wrapValue(out);
             };
           }
-          if (prop === "loadFontAsync") {
+          if (prop === "notify") {
             return (...args) => {
-              if (!(write == null ? void 0 : write.allowEditNode) && !(write == null ? void 0 : write.allowEditStyle)) {
-                throw codedError("READ_ONLY_MODE", ERRORS.READ_ONLY_MODE);
+              const handler = value.apply(figmaApi, args);
+              if (handler && typeof handler.cancel === "function") {
+                return { cancel: () => handler.cancel() };
               }
-              return value.apply(figmaApi, args);
+              return handler;
             };
+          }
+          if (prop === "openExternal") {
+            return (...args) => {
+              const url = args[0];
+              if (typeof url !== "string" || !/^https?:\/\//i.test(url)) {
+                throw denied("openExternal only allows http(s) URLs.");
+              }
+              return value.apply(figmaApi, [url]);
+            };
+          }
+          if (prop === "on" || prop === "once" || prop === "off") {
+            return (...args) => {
+              if (prop === "off") {
+                return unregisterEvent(state2, figmaApi, args[0], args[1]);
+              }
+              return registerEvent(state2, figmaApi, "figma", prop, args[0], args[1]);
+            };
+          }
+          if (prop === "showUI") {
+            throw denied("figma.showUI() would replace the MCP plugin UI and disconnect the bridge.");
+          }
+          if (prop === "closePlugin") {
+            throw denied("figma.closePlugin() would close the plugin and disconnect the bridge; use the plugin UI instead.");
           }
           throw denied(`cannot call figma.${prop}().`);
         }
@@ -2089,8 +2546,12 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
         }
         return wrapValue(value);
       },
-      set() {
-        throw denied("cannot set figma.");
+      set(_target, prop, value) {
+        if (prop === "skipInvisibleInstanceChildren" && typeof value === "boolean") {
+          figmaApi.skipInvisibleInstanceChildren = value;
+          return true;
+        }
+        throw denied(`cannot set figma.${String(prop)}.`);
       },
       defineProperty() {
         throw denied("cannot define property on figma.");
@@ -2099,6 +2560,8 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
         throw denied("cannot delete property on figma.");
       }
     });
+    FACADE_STATE.set(facade, state2);
+    return facade;
   }
   async function runFigmaScript(figmaApi, code, options = {}) {
     if (typeof code !== "string" || code.trim().length === 0) {
@@ -2163,7 +2626,13 @@ ${code}
       return { ...serializeResult(raw, maxResultBytes), logs };
     } finally {
       if (timer !== void 0) clearTimeout(timer);
+      cleanupEventsForFacade(scriptFigma);
     }
+  }
+  var FACADE_STATE = /* @__PURE__ */ new WeakMap();
+  function cleanupEventsForFacade(facade) {
+    const state2 = FACADE_STATE.get(facade);
+    if (state2) cleanupEvents(state2);
   }
   function serializeResult(raw, maxResultBytes) {
     let value = raw;
@@ -2205,7 +2674,7 @@ ${code}
     const hostSource = HOST_PROXY_SOURCE.get(value);
     if (hostSource) {
       const summary = {};
-      for (const key of ["id", "name", "type"]) {
+      for (const key of ["id", "name", "type", "hash"]) {
         try {
           const raw = hostSource[key];
           if (typeof raw === "string") summary[key] = raw;
