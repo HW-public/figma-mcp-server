@@ -44,6 +44,7 @@ import { createStyle, applyStyle, deleteStyle } from '../handlers/styleHandlers.
 import { createNodeFromSvg } from '../handlers/vectorHandlers.js';
 import { getConnectPayload } from '../handlers/connectHandlers.js';
 import { getVariableDefs, getScreenshot, getMetadata } from '../handlers/officialCompatHandlers.js';
+import { findNodes } from '../handlers/findNodesHandler.js';
 import { parseNodeIdFromUrl } from '../utils/scopeLink.js';
 
 
@@ -830,6 +831,16 @@ async function handleCommand(command: any, params: any) {
             return await getScreenshot(params || {});
         case "get_metadata":
             return await getMetadata(params || {});
+        case "find_nodes": {
+            // 未显式传根节点时，与 node_info 一致：先取可编辑范围根，否则回退 currentPage（findNodes 内处理）
+            const findParams = params ? params : {};
+            const hasRoot = (findParams.nodeId && typeof findParams.nodeId === 'string')
+                || (Array.isArray(findParams.nodeIds) && findParams.nodeIds.length > 0);
+            if (!hasRoot && state.scopeRootId) {
+                return await findNodes(Object.assign({}, findParams, { nodeId: state.scopeRootId }));
+            }
+            return await findNodes(findParams);
+        }
         case "annotation_list":
             return await getAnnotations(params);
         case "instance_get_overrides":

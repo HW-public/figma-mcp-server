@@ -8436,6 +8436,302 @@ Processing annotation ${i + 1}/${annotations.length}:`,
     };
   }
 
+  // plugin/handlers/findNodesHandler.ts
+  var DEFAULT_MAX_NODES2 = 5e3;
+  var MAX_MAX_NODES2 = 5e4;
+  var DEFAULT_LIMIT = 500;
+  var MAX_LIMIT = 5e3;
+  var YIELD_EVERY = 250;
+  function toFiniteNumber(v) {
+    return typeof v === "number" && isFinite(v) ? v : null;
+  }
+  function deepEqual(a, b) {
+    if (a === b) return true;
+    if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) < 1e-9;
+    if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a)) {
+      if (a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) {
+        if (!deepEqual(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    if (aKeys.length !== bKeys.length) return false;
+    for (const k of aKeys) {
+      if (!(k in b) || !deepEqual(a[k], b[k])) return false;
+    }
+    return true;
+  }
+  function stringInList(value, list, ignoreCase) {
+    for (const item of list) {
+      if (deepEqual(value, item)) return true;
+      if (ignoreCase && typeof value === "string" && typeof item === "string" && value.toLowerCase() === item.toLowerCase()) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function normalizeComparable(raw) {
+    if (raw === figma.mixed || typeof raw === "symbol") return "mixed";
+    return raw;
+  }
+  function readDotPath(node, path) {
+    const parts = path.split(".");
+    let cur = node;
+    for (let i = 0; i < parts.length; i++) {
+      if (cur === null || cur === void 0 || typeof cur !== "object") return { found: false, value: void 0 };
+      try {
+        if (!(parts[i] in cur)) return { found: false, value: void 0 };
+        cur = cur[parts[i]];
+      } catch (e) {
+        return { found: false, value: void 0 };
+      }
+    }
+    return { found: true, value: normalizeComparable(cur) };
+  }
+  function matchPredicate(node, pred) {
+    const field = typeof pred.field === "string" ? pred.field.trim() : "";
+    if (!field) return false;
+    const op = String(pred.op || "eq").toLowerCase();
+    const { found, value } = readDotPath(node, field);
+    const expected = pred.value;
+    switch (op) {
+      case "exists":
+        if (expected === false || expected === "false") return !found;
+        return found;
+      case "missing":
+        return !found;
+      case "eq":
+        return found && deepEqual(value, expected);
+      case "ne":
+        return !found || !deepEqual(value, expected);
+      case "in": {
+        if (!found) return false;
+        const list = Array.isArray(expected) ? expected : [expected];
+        return stringInList(value, list, true);
+      }
+      case "notin": {
+        if (!found) return true;
+        const list = Array.isArray(expected) ? expected : [expected];
+        return !stringInList(value, list, true);
+      }
+      case "contains": {
+        if (!found) return false;
+        if (typeof value === "string") {
+          return value.toLowerCase().includes(String(expected != null ? expected : "").toLowerCase());
+        }
+        if (Array.isArray(value)) {
+          return value.some((item) => deepEqual(item, expected) || typeof item === "string" && typeof expected === "string" && item.toLowerCase().includes(expected.toLowerCase()));
+        }
+        return false;
+      }
+      case "regex": {
+        if (!found || typeof value !== "string") return false;
+        try {
+          return new RegExp(String(expected != null ? expected : "")).test(value);
+        } catch (e) {
+          return false;
+        }
+      }
+      case "gt":
+      case "gte":
+      case "lt":
+      case "lte": {
+        if (!found) return false;
+        const a = toFiniteNumber(value);
+        const b = toFiniteNumber(typeof expected === "string" && expected.trim() !== "" ? Number(expected) : expected);
+        if (a === null || b === null) return false;
+        if (op === "gt") return a > b;
+        if (op === "gte") return a >= b;
+        if (op === "lt") return a < b;
+        return a <= b;
+      }
+      default:
+        return false;
+    }
+  }
+  function readSelectedProperties(node, properties) {
+    const out = {};
+    for (const prop of properties) {
+      if (prop === "id" || prop === "name" || prop === "type" || prop === "children") continue;
+      const { found, value } = readDotPath(node, prop);
+      if (found) out[prop] = value;
+    }
+    return Object.keys(out).length > 0 ? out : void 0;
+  }
+  function roundNumber2(value) {
+    if (typeof value !== "number" || !isFinite(value)) return value;
+    return Math.round(value * 1e3) / 1e3;
+  }
+  function readBBox(node) {
+    if (node.type === "PAGE" || node.type === "DOCUMENT") return void 0;
+    const bbox = node.absoluteBoundingBox;
+    if (bbox && typeof bbox === "object") {
+      return { x: roundNumber2(bbox.x), y: roundNumber2(bbox.y), width: roundNumber2(bbox.width), height: roundNumber2(bbox.height) };
+    }
+    return void 0;
+  }
+  function readChildren(node) {
+    try {
+      if ("children" in node && Array.isArray(node.children)) return node.children;
+    } catch (e) {
+    }
+    return [];
+  }
+  async function findNodes(params, pageLoads = createPageLoadCoordinator()) {
+    const requestedIds = [];
+    const pushId = (id) => {
+      if (typeof id !== "string") return;
+      const trimmed = id.trim();
+      if (trimmed.length > 0 && requestedIds.indexOf(trimmed) === -1) requestedIds.push(trimmed);
+    };
+    pushId(params == null ? void 0 : params.nodeId);
+    if (Array.isArray(params == null ? void 0 : params.nodeIds)) {
+      for (const id of params.nodeIds) pushId(id);
+    }
+    if (requestedIds.length === 0 && figma.currentPage) {
+      requestedIds.push(figma.currentPage.id);
+    }
+    const predicates = Array.isArray(params == null ? void 0 : params.predicates) ? params.predicates.filter((p) => p && typeof p === "object" && typeof p.field === "string") : [];
+    const anyMatch = (params == null ? void 0 : params.matchAll) === false || (params == null ? void 0 : params.match) === "any";
+    const filterTypes = Array.isArray(params == null ? void 0 : params.types) ? params.types.filter((t) => typeof t === "string") : [];
+    const maxDepth = typeof (params == null ? void 0 : params.maxDepth) === "number" && params.maxDepth >= 0 ? Math.floor(params.maxDepth) : void 0;
+    const rawMaxNodes = typeof (params == null ? void 0 : params.maxNodes) === "number" && params.maxNodes >= 1 ? Math.floor(params.maxNodes) : DEFAULT_MAX_NODES2;
+    const maxNodes = Math.max(1, Math.min(MAX_MAX_NODES2, rawMaxNodes));
+    const rawLimit = typeof (params == null ? void 0 : params.limit) === "number" && params.limit >= 1 ? Math.floor(params.limit) : DEFAULT_LIMIT;
+    const limit = Math.max(1, Math.min(MAX_LIMIT, rawLimit));
+    const offset = typeof (params == null ? void 0 : params.offset) === "number" && params.offset >= 0 ? Math.floor(params.offset) : 0;
+    const properties = Array.isArray(params == null ? void 0 : params.properties) ? params.properties.filter((p) => typeof p === "string" && p.trim().length > 0) : [];
+    const includeSelf = (params == null ? void 0 : params.includeSelf) === true;
+    const budget = { visited: 0, matched: 0, truncated: false };
+    const matches = [];
+    const missingNodeIds = [];
+    const pageFailedNodes = [];
+    const matchesPredicates = (node) => {
+      if (predicates.length === 0) return true;
+      if (anyMatch) {
+        for (const pred of predicates) {
+          if (matchPredicate(node, pred)) return true;
+        }
+        return false;
+      }
+      for (const pred of predicates) {
+        if (!matchPredicate(node, pred)) return false;
+      }
+      return true;
+    };
+    const consider = (node, depth) => {
+      const typeOk = filterTypes.length === 0 || filterTypes.indexOf(node.type) !== -1;
+      const predicateOk = predicates.length === 0 ? depth > 0 || includeSelf : matchesPredicates(node);
+      if (!typeOk || !predicateOk) return;
+      budget.matched++;
+      if (budget.matched <= offset || matches.length >= limit) return;
+      const entry = {
+        id: node.id,
+        name: node.name,
+        type: node.type,
+        depth
+      };
+      try {
+        entry.path = buildPathArray(node);
+      } catch (e) {
+      }
+      const bbox = readBBox(node);
+      if (bbox) entry.bbox = bbox;
+      const props = properties.length > 0 ? readSelectedProperties(node, properties) : void 0;
+      if (props) entry.properties = props;
+      matches.push(entry);
+    };
+    const walkRoot = async (root, selfDepth) => {
+      const stack = [];
+      if (selfDepth !== null) {
+        consider(root, selfDepth);
+      }
+      const startDepth = root.type === "PAGE" ? 1 : selfDepth === null ? 0 : 1;
+      const children = readChildren(root);
+      for (let i = children.length - 1; i >= 0; i--) {
+        stack.push({ node: children[i], depth: startDepth });
+      }
+      let yieldedAt = budget.visited;
+      while (stack.length > 0) {
+        if (budget.visited >= maxNodes) {
+          budget.truncated = true;
+          break;
+        }
+        const item = stack.pop();
+        budget.visited++;
+        try {
+          consider(item.node, item.depth);
+        } catch (e) {
+        }
+        if (maxDepth === void 0 || item.depth < maxDepth) {
+          const kids = readChildren(item.node);
+          for (let i = kids.length - 1; i >= 0; i--) {
+            stack.push({ node: kids[i], depth: item.depth + 1 });
+          }
+        }
+        if (budget.visited - yieldedAt >= YIELD_EVERY) {
+          yieldedAt = budget.visited;
+          await yieldToEventLoop();
+        }
+      }
+    };
+    for (const id of requestedIds) {
+      if (budget.truncated) break;
+      let root;
+      try {
+        root = await figma.getNodeByIdAsync(id);
+      } catch (e) {
+        missingNodeIds.push(id);
+        continue;
+      }
+      if (!root) {
+        missingNodeIds.push(id);
+        continue;
+      }
+      const containingPage = getContainingPageNode(root);
+      if (containingPage) {
+        const loaded = await pageLoads.load(containingPage);
+        if (!loaded.ok) {
+          pageFailedNodes.push({ nodeId: id, pageId: containingPage.id, error: loaded.error });
+          continue;
+        }
+      }
+      if (root.type === "DOCUMENT") {
+        for (const page of root.children || []) {
+          if (budget.truncated) break;
+          const loaded = await pageLoads.load(page);
+          if (!loaded.ok) {
+            pageFailedNodes.push({ nodeId: page.id, pageId: page.id, error: loaded.error });
+            continue;
+          }
+          await walkRoot(page, includeSelf ? 0 : null);
+        }
+      } else if (root.type === "PAGE") {
+        await walkRoot(root, includeSelf ? 0 : null);
+      } else {
+        await walkRoot(root, 0);
+      }
+    }
+    return {
+      matches,
+      totalMatches: budget.matched,
+      returned: matches.length,
+      offset,
+      limit,
+      maxDepth: maxDepth === void 0 ? null : maxDepth,
+      maxNodes,
+      visited: budget.visited,
+      truncated: budget.truncated || void 0,
+      missingNodeIds: missingNodeIds.length > 0 ? missingNodeIds : void 0,
+      pageFailedNodes: pageFailedNodes.length > 0 ? pageFailedNodes : void 0,
+      coverage: pageLoads.coverage()
+    };
+  }
+
   // plugin/utils/scopeLink.ts
   function parseNodeIdFromUrl(url) {
     if (typeof url !== "string") return null;
@@ -9057,6 +9353,14 @@ Processing annotation ${i + 1}/${annotations.length}:`,
         return await getScreenshot(params || {});
       case "get_metadata":
         return await getMetadata(params || {});
+      case "find_nodes": {
+        const findParams = params ? params : {};
+        const hasRoot = findParams.nodeId && typeof findParams.nodeId === "string" || Array.isArray(findParams.nodeIds) && findParams.nodeIds.length > 0;
+        if (!hasRoot && state.scopeRootId) {
+          return await findNodes(Object.assign({}, findParams, { nodeId: state.scopeRootId }));
+        }
+        return await findNodes(findParams);
+      }
       case "annotation_list":
         return await getAnnotations(params);
       case "instance_get_overrides":

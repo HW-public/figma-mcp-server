@@ -6,6 +6,7 @@ import { channelRoutingAls } from "../bridge/client.js";
 import { registerPageTools } from "./page.js";
 import { registerNodeTools } from "./node.js";
 import { registerOfficialCompatTools } from "./officialCompat.js";
+import { registerFindNodesTool } from "./findNodes.js";
 import { registerCreateTools } from "./create.js";
 import { registerStyleTools } from "./style.js";
 import { registerTextTools } from "./text.js";
@@ -425,6 +426,7 @@ export function registerAllTools(server: McpServer) {
     registerPageTools(strict);
     registerNodeTools(strict);
     registerOfficialCompatTools(strict);
+    registerFindNodesTool(strict);
     registerCreateTools(strict);
     registerStyleTools(strict);
     registerTextTools(strict);

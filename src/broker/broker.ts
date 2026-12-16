@@ -182,7 +182,7 @@ const TRANSLATE_CODE_DICT: Record<string, string> = {
     SCRIPT_TIMEOUT: '[中文] use_figma 脚本执行超时：缩小查询范围或调大 timeoutMs（上限 60s）',
 };
 
-// figma-mcp-server 定制: 风暴读缓存——只读工具名单（src/tools/ 里 annotations.readOnlyHint=true 的 12 个，
+// figma-mcp-server 定制: 风暴读缓存——只读工具名单（src/tools/ 里 annotations.readOnlyHint=true 的 13 个，
 // 逐个核对）；不在名单内的一律视为写工具（含可写脚本 use_figma）：成功返回后清空整个读缓存（失败不清，数据没变）
 const READ_ONLY_TOOLS = new Set([
     'node_info',
@@ -197,6 +197,7 @@ const READ_ONLY_TOOLS = new Set([
     'get_variable_defs',
     'get_screenshot',
     'get_metadata',
+    'find_nodes',
 ]);
 
 // figma-mcp-server 定制: 缓存键规范化——递归排序对象 key 后 JSON.stringify，避免键序差异导致 miss

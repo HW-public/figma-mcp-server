@@ -139,15 +139,15 @@ try {
     for (let i = 0; i < 50; i++) {
         toolsRes = await send('tools/list', {});
         names = (toolsRes.result?.tools ?? []).map((t) => t.name);
-        if (names.length >= 56) break;
+        if (names.length >= 57) break;
         await new Promise((r) => setTimeout(r, 300));
     }
     console.log(`工具总数: ${names.length}`);
     console.log(`REST 工具: ${['get_design_context', 'download_images'].filter((n) => names.includes(n)).join(', ')}`);
     const liveOnes = names.filter((n) => ['channel_join', 'page_info', 'create_frame', 'node_info'].includes(n));
     console.log(`Live 工具样例: ${liveOnes.join(', ') || '(未连接)'}`);
-    // figma-mcp-server 定制: broker 本地工具 channel_list/channel_use/update_status，live 46→50（含 use_figma + 官方兼容三工具），直连 49→53
-    if (names.length !== 56) { console.log(`✘ 工具总数异常（期望 56）`); failed = true; }
+    // figma-mcp-server 定制: broker 本地工具 channel_list/channel_use/update_status，live 46→51（含 use_figma + 官方兼容三工具 + find_nodes），直连 49→54
+    if (names.length !== 57) { console.log(`✘ 工具总数异常（期望 57）`); failed = true; }
 
     const callRes = await send('tools/call', {
         name: 'get_design_context',
@@ -160,15 +160,15 @@ try {
 
     // 多客户端：第二个 TCP 客户端直连隔离 broker（broker 已由 server 按需拉起，token 在隔离 state dir）
     const token = readFileSync(join(stateDir, 'broker.token'), 'utf-8').trim();
-    // figma-mcp-server 定制: 同上就绪竞态——轮询到子进程工具表推全（≥53）再断言
+    // figma-mcp-server 定制: 同上就绪竞态——轮询到子进程工具表推全（≥54）再断言
     let raw;
     let brokerToolCount = 0;
-    for (let i = 0; i < 50 && brokerToolCount < 53; i++) {
+    for (let i = 0; i < 50 && brokerToolCount < 54; i++) {
         raw = await brokerCall(token, { type: 'tools/list' });
         brokerToolCount = raw.tools?.length ?? 0;
-        if (brokerToolCount < 53) await new Promise((r) => setTimeout(r, 300));
+        if (brokerToolCount < 54) await new Promise((r) => setTimeout(r, 300));
     }
-    const countOk = brokerToolCount >= 53;
+    const countOk = brokerToolCount >= 54;
     console.log(`并发客户端直连 broker: ${brokerToolCount} 个 live 工具 ${countOk ? '✔' : '✘ 数量异常'}`);
     if (!countOk) failed = true;
 

@@ -175,6 +175,8 @@ export type FigmaCommand =
     | "get_variable_defs"
     | "get_screenshot"
     | "get_metadata"
+    // figma-mcp-server 定制：find_nodes 属性谓词筛选
+    | "find_nodes"
     // figma-mcp-server 定制：use_figma 脚本
     | "use_figma"
     // create
