@@ -5,6 +5,7 @@
 
 // Import utilities
 import { generateCommandId, sendProgressUpdate } from '../utils/progressUtils.js';
+import { resolveYieldPong } from '../utils/helpers.js';
 import { sanitizeForPostMessage } from '../utils/sanitize.js';
 import { findInstanceAncestor, assertNotLocked, assertNotInstanceInterior, assertNotInstanceParent } from '../utils/nodeUtils.js';
 import { ERRORS, REFUSALS, formatScopeError as formatScopeErrorForRoot, getStructuredError, notifyBestEffort } from '../utils/errors.js';
@@ -265,6 +266,11 @@ figma.ui.postMessage({ type: "plugin-version", version: PLUGIN_VERSION });
 
 // Plugin commands from UI
 figma.ui.onmessage = async (msg: any) => {
+    // figma-mcp-server 定制：yieldToEventLoop 的 postMessage 往返回包（不走 setTimeout）
+    if (msg && msg.type === "__yield_pong") {
+        resolveYieldPong(msg.seq);
+        return;
+    }
     switch (msg.type) {
         case "update-settings":
             updateSettings(msg);

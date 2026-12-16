@@ -276,19 +276,45 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
       }, /* @__PURE__ */ new Map()).values()
     ];
   }
-  function yieldToEventLoop() {
-    if (typeof MessageChannel !== "undefined") {
-      return new Promise((resolve) => {
-        const channel = new MessageChannel();
-        channel.port1.onmessage = () => {
-          channel.port1.close();
-          channel.port2.close();
-          resolve();
-        };
-        channel.port2.postMessage(null);
-      });
+  var YIELD_FALLBACK_MS = 250;
+  var yieldSeq = 0;
+  var pendingYields = /* @__PURE__ */ new Map();
+  function resolveYieldPong(seq) {
+    const done = pendingYields.get(seq);
+    if (done) {
+      pendingYields.delete(seq);
+      done();
     }
-    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  function yieldToEventLoop() {
+    return new Promise((resolve) => {
+      if (typeof figma === "undefined" || !figma.ui || typeof figma.ui.postMessage !== "function") {
+        setTimeout(resolve, 0);
+        return;
+      }
+      const seq = `y${++yieldSeq}`;
+      let settled = false;
+      let timer;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        pendingYields.delete(seq);
+        resolve();
+      };
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        pendingYields.delete(seq);
+        setTimeout(resolve, 0);
+      }, YIELD_FALLBACK_MS);
+      pendingYields.set(seq, finish);
+      try {
+        figma.ui.postMessage({ type: "__yield_ping", seq });
+      } catch (e) {
+        finish();
+      }
+    });
   }
 
   // plugin/utils/progressUtils.ts
@@ -8222,6 +8248,12 @@ Processing annotation ${i + 1}/${annotations.length}:`,
       const message = event.data.pluginMessage;\r
       if (!message) return;\r
 \r
+      // figma-mcp-server \u5B9A\u5236\uFF1A\u5411\u63D2\u4EF6\u4E3B\u7EBF\u7A0B\u56DE\u5305\uFF0C\u7528\u4E8E\u4E0D\u4F9D\u8D56 setTimeout \u7684\u8BA9\u6B65\r
+      if (message.type === "__yield_ping") {\r
+        parent.postMessage({ pluginMessage: { type: "__yield_pong", seq: message.seq } }, "*");\r
+        return;\r
+      }\r
+\r
       console.log("Received message from plugin:", message);\r
 \r
       switch (message.type) {\r
@@ -8310,6 +8342,10 @@ Processing annotation ${i + 1}/${annotations.length}:`,
 `, { width: 350, height: 450 });
   figma.ui.postMessage({ type: "plugin-version", version: PLUGIN_VERSION });
   figma.ui.onmessage = async (msg) => {
+    if (msg && msg.type === "__yield_pong") {
+      resolveYieldPong(msg.seq);
+      return;
+    }
     switch (msg.type) {
       case "update-settings":
         updateSettings(msg);

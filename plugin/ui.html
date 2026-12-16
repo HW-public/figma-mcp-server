@@ -869,6 +869,12 @@
       const message = event.data.pluginMessage;
       if (!message) return;
 
+      // figma-mcp-server 定制：向插件主线程回包，用于不依赖 setTimeout 的让步
+      if (message.type === "__yield_ping") {
+        parent.postMessage({ pluginMessage: { type: "__yield_pong", seq: message.seq } }, "*");
+        return;
+      }
+
       console.log("Received message from plugin:", message);
 
       switch (message.type) {

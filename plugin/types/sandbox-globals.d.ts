@@ -7,14 +7,3 @@ declare class TextDecoder {
     constructor(label?: string, options?: { fatal?: boolean; ignoreBOM?: boolean });
     decode(input?: ArrayBuffer | ArrayBufferView, options?: { stream?: boolean }): string;
 }
-
-declare class MessagePort {
-    onmessage: ((event: { data: unknown }) => void) | null;
-    postMessage(message: unknown): void;
-    close(): void;
-}
-
-declare class MessageChannel {
-    readonly port1: MessagePort;
-    readonly port2: MessagePort;
-}
