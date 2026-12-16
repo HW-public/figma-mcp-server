@@ -11,6 +11,8 @@ import { registerFindNodesTool } from "./findNodes.js";
 import { registerNodeStateTools } from "./nodeState.js";
 import { registerInstanceManageTools } from "./instanceManage.js";
 import { registerViewportTools } from "./viewport.js";
+import { registerConstraintTools } from "./constraint.js";
+import { registerSelectionTools } from "./selection.js";
 import { registerCreateTools } from "./create.js";
 import { registerStyleTools } from "./style.js";
 import { registerTextTools } from "./text.js";
@@ -434,6 +436,8 @@ export function registerAllTools(server: McpServer) {
     registerNodeStateTools(strict);
     registerInstanceManageTools(strict);
     registerViewportTools(strict);
+    registerConstraintTools(strict);
+    registerSelectionTools(strict);
     registerCreateTools(strict);
     registerStyleTools(strict);
     registerTextTools(strict);

@@ -164,4 +164,66 @@ export function registerTextTools(server: McpServer) {
             return toolResult(result);
         }
     );
+
+    // 4. Set Text Range Style Tool
+    // figma-mcp-server 定制：text_set_range_style —— 子串/显式区间的局部富文本样式
+    server.registerTool(
+        "text_set_range_style",
+        {
+            title: "Set Text Range Style",
+            description: "Apply rich-text styling to a substring of a TEXT node instead of the whole node: target by explicit UTF-16 character `ranges` (`[{start, end}]`) or by literal `find` text (`caseSensitive`, `all: false` for first match only). Supports partial `fontName` (family + style), `fontSize`, solid `color` ({r,g,b,a}), `textDecoration`, `textCase`, `letterSpacing`, `lineHeight`, and `hyperlink` (string URL, or null to clear). Automatically loads existing and target fonts before editing. Use `text_set_style` for whole-node typography; for `find` search-and-replace of content use `text_replace`.",
+            inputSchema: z.object({
+                nodeId: z.string().describe("The ID of the text node to modify"),
+                nodeName: z.string().describe("The node's current exact name, passed back verbatim from `node_info`."),
+                // figma-mcp-server 定制
+                strictNames: z.boolean().optional().describe("false 时跳过 nodeName 一致性校验（节点被改名后脚本仍可用，靠 nodeId 定位）"),
+                ranges: z.array(z.object({
+                    start: z.number().int().min(0).describe("Start character index (0-based, inclusive)"),
+                    end: z.number().int().min(1).describe("End character index (0-based, exclusive)"),
+                })).min(1).optional().describe("Explicit UTF-16 character ranges; mutually exclusive with find"),
+                find: z.string().min(1).optional().describe("Literal substring to style; mutually exclusive with ranges"),
+                caseSensitive: z.boolean().optional().describe("For find mode: case-sensitive matching (default true)"),
+                all: z.boolean().optional().describe("For find mode: style all occurrences (default true); false = first only"),
+                fontName: z.object({
+                    family: z.string().describe("Font family name"),
+                    style: z.string().describe("Font style name (e.g. Bold, Italic)"),
+                }).optional().describe("Target font family and style"),
+                fontSize: z.number().positive().optional().describe("Target font size"),
+                color: z.object({
+                    r: z.number().min(0).max(1).describe("Red channel (0-1)"),
+                    g: z.number().min(0).max(1).describe("Green channel (0-1)"),
+                    b: z.number().min(0).max(1).describe("Blue channel (0-1)"),
+                    a: z.number().min(0).max(1).optional().describe("Alpha channel (0-1, default 1)"),
+                }).optional().describe("Solid text color"),
+                textDecoration: z.enum(["NONE", "UNDERLINE", "STRIKETHROUGH"]).optional().describe("Text decoration"),
+                textCase: z.enum(["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"]).optional().describe("Case transformation"),
+                letterSpacing: z.object({
+                    value: z.number().describe("Letter spacing value"),
+                    unit: z.enum(["PIXELS", "PERCENT"]).describe("Letter spacing unit"),
+                }).optional().describe("Letter spacing"),
+                lineHeight: z.union([
+                    z.object({ unit: z.literal("AUTO").describe("Auto line height") }),
+                    z.object({ value: z.number().positive().describe("Line height value"), unit: z.enum(["PIXELS", "PERCENT"]).describe("Line height unit") }),
+                ]).optional().describe("Line height"),
+                hyperlink: z.union([z.string().min(1), z.null()]).optional().describe("Hyperlink URL, or null to clear"),
+            }),
+            outputSchema: looseOutput({
+                success: z.boolean().optional().describe("Whether range styling succeeded"),
+                id: z.string().optional().describe("ID of the modified text node"),
+                name: z.string().optional().describe("Name of the modified text node"),
+                characterCount: z.number().optional().describe("Total character count of the node"),
+                rangesApplied: z.number().optional().describe("Number of ranges styled"),
+                ranges: z.array(z.object({ start: z.number(), end: z.number(), text: z.string() })).optional().describe("Styled ranges"),
+                applied: z.array(z.string()).optional().describe("Style fields applied"),
+            }),
+            annotations: {
+                idempotentHint: true,
+                openWorldHint: true
+            }
+        },
+        async (params: any) => {
+            const result = await sendCommandToFigma("text_set_range_style", params);
+            return toolResult(result);
+        }
+    );
 }

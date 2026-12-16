@@ -611,3 +611,151 @@ export async function textReplace(params: any) {
         coverage: pageLoads.coverage(),
     });
 }
+
+// figma-mcp-server 定制：text_set_range_style —— 子串/显式区间富文本样式（先加载全部字体再 setRange*）
+export async function setTextRangeStyle(params: any) {
+    const {
+        nodeId, ranges, find, caseSensitive = true, all = true,
+        fontName, fontSize, color, textDecoration, textCase, letterSpacing, lineHeight, hyperlink
+    } = params || {};
+
+    const node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) {
+        throw new Error(`Node with ID ${nodeId} not found`);
+    }
+    if (node.type !== "TEXT") {
+        throw new Error(`Node is not a text node (got ${node.type})`);
+    }
+    const textNode = node as TextNode;
+    const chars = textNode.characters;
+    const hasRanges = Array.isArray(ranges) && ranges.length > 0;
+    const hasFind = typeof find === "string" && find.length > 0;
+    if (hasRanges === hasFind) {
+        throw new Error("Provide exactly one of `ranges` or `find` to select the text range");
+    }
+
+    const resolvedRanges: Array<{ start: number; end: number }> = [];
+    if (hasRanges) {
+        for (const r of ranges) {
+            if (!r || !Number.isInteger(r.start) || !Number.isInteger(r.end)
+                || r.start < 0 || r.end <= r.start || r.end > chars.length) {
+                throw new Error(`Invalid range [${r && r.start}, ${r && r.end}) for node '${textNode.name}' (character count: ${chars.length})`);
+            }
+            resolvedRanges.push({ start: r.start, end: r.end });
+        }
+    } else {
+        const haystack = caseSensitive ? chars : chars.toLowerCase();
+        const needle = caseSensitive ? find : find.toLowerCase();
+        let cursor = 0;
+        while (true) {
+            const idx = haystack.indexOf(needle, cursor);
+            if (idx === -1) break;
+            resolvedRanges.push({ start: idx, end: idx + find.length });
+            if (!all) break;
+            cursor = idx + Math.max(1, find.length);
+        }
+        if (resolvedRanges.length === 0) {
+            throw new Error(`No matching text range found for '${find}' in node '${textNode.name}'`);
+        }
+    }
+
+    const applied: string[] = [];
+    if (fontName !== undefined) {
+        if (!fontName || typeof fontName.family !== "string" || typeof fontName.style !== "string") {
+            throw new Error("Invalid fontName: expected { family, style }");
+        }
+        applied.push("fontName");
+    }
+    if (fontSize !== undefined) {
+        if (typeof fontSize !== "number" || !(fontSize > 0) || !isFinite(fontSize)) {
+            throw new Error("fontSize must be a positive number");
+        }
+        applied.push("fontSize");
+    }
+    let solidPaint: any = null;
+    if (color !== undefined) {
+        const opacity = color && color.a === undefined ? 1 : (color && color.a);
+        const channels = [color && color.r, color && color.g, color && color.b, opacity];
+        if (!channels.every((v) => typeof v === "number" && isFinite(v) && v >= 0 && v <= 1)) {
+            throw new Error("Invalid color: r/g/b (and optional a) must be numbers between 0 and 1");
+        }
+        solidPaint = [{ type: "SOLID", color: { r: channels[0], g: channels[1], b: channels[2] }, opacity: channels[3] }];
+        applied.push("color");
+    }
+    if (textDecoration !== undefined) {
+        if (["NONE", "UNDERLINE", "STRIKETHROUGH"].indexOf(textDecoration) === -1) {
+            throw new Error("Invalid textDecoration value");
+        }
+        applied.push("textDecoration");
+    }
+    if (textCase !== undefined) {
+        if (["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"].indexOf(textCase) === -1) {
+            throw new Error("Invalid textCase value");
+        }
+        applied.push("textCase");
+    }
+    if (letterSpacing !== undefined) {
+        if (!letterSpacing || typeof letterSpacing.value !== "number" || !isFinite(letterSpacing.value)
+            || (letterSpacing.unit !== "PIXELS" && letterSpacing.unit !== "PERCENT")) {
+            throw new Error("Invalid letterSpacing: expected { value, unit: 'PIXELS' | 'PERCENT' }");
+        }
+        applied.push("letterSpacing");
+    }
+    if (lineHeight !== undefined) {
+        const validLineHeight = lineHeight && (lineHeight.unit === "AUTO"
+            || ((lineHeight.unit === "PIXELS" || lineHeight.unit === "PERCENT")
+                && typeof lineHeight.value === "number" && isFinite(lineHeight.value) && lineHeight.value > 0));
+        if (!validLineHeight) {
+            throw new Error("Invalid lineHeight: expected { unit: 'AUTO' } or { value: positive number, unit: 'PIXELS' | 'PERCENT' }");
+        }
+        applied.push("lineHeight");
+    }
+    if (hyperlink !== undefined) {
+        if (hyperlink !== null && (typeof hyperlink !== "string" || hyperlink.length === 0)) {
+            throw new Error("Invalid hyperlink: expected a non-empty URL string or null");
+        }
+        applied.push("hyperlink");
+    }
+    if (applied.length === 0) {
+        throw new Error("Missing style parameter: provide at least one of fontName, fontSize, color, textDecoration, textCase, letterSpacing, lineHeight, hyperlink");
+    }
+
+    try {
+        if (textNode.fontName === figma.mixed) {
+            await loadAllFontsForNode(textNode);
+        } else {
+            await figma.loadFontAsync(textNode.fontName);
+        }
+        if (fontName) {
+            await figma.loadFontAsync({ family: fontName.family, style: fontName.style });
+        }
+    } catch (error: any) {
+        throw new Error(`Failed to load font for range styling: ${describeError(error)}`);
+    }
+
+    try {
+        for (const r of resolvedRanges) {
+            if (fontName) textNode.setRangeFontName(r.start, r.end, { family: fontName.family, style: fontName.style });
+            if (fontSize !== undefined) textNode.setRangeFontSize(r.start, r.end, fontSize);
+            if (solidPaint) textNode.setRangeFills(r.start, r.end, solidPaint);
+            if (textDecoration !== undefined) textNode.setRangeTextDecoration(r.start, r.end, textDecoration);
+            if (textCase !== undefined) textNode.setRangeTextCase(r.start, r.end, textCase);
+            if (letterSpacing !== undefined) textNode.setRangeLetterSpacing(r.start, r.end, letterSpacing);
+            if (lineHeight !== undefined) textNode.setRangeLineHeight(r.start, r.end, lineHeight);
+            if (hyperlink !== undefined) textNode.setRangeHyperlink(r.start, r.end, hyperlink);
+        }
+    } catch (error: any) {
+        throw new Error(`Failed to set text range style on '${textNode.name}': ${describeError(error)}`);
+    }
+
+    return {
+        success: true,
+        id: textNode.id,
+        name: textNode.name,
+        type: "TEXT",
+        characterCount: chars.length,
+        rangesApplied: resolvedRanges.length,
+        ranges: resolvedRanges.map((r) => ({ start: r.start, end: r.end, text: chars.slice(r.start, r.end) })),
+        applied,
+    };
+}

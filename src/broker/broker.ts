@@ -200,6 +200,7 @@ const READ_ONLY_TOOLS = new Set([
     'find_nodes',
     // figma-mcp-server 定制：viewport_get 只读视口查询
     'viewport_get',
+    'selection_get',
 ]);
 
 // figma-mcp-server 定制: 缓存键规范化——递归排序对象 key 后 JSON.stringify，避免键序差异导致 miss

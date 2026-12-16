@@ -7,7 +7,7 @@
 import { generateCommandId, sendProgressUpdate } from '../utils/progressUtils.js';
 import { resolveYieldPong } from '../utils/helpers.js';
 import { sanitizeForPostMessage } from '../utils/sanitize.js';
-import { findInstanceAncestor, findLockedAncestor, assertNotLocked, assertNotInstanceInterior, assertNotInstanceParent } from '../utils/nodeUtils.js';
+import { findInstanceAncestor, findLockedAncestor, getContainingPageNode, assertNotLocked, assertNotInstanceInterior, assertNotInstanceParent } from '../utils/nodeUtils.js';
 import { ERRORS, REFUSALS, formatScopeError as formatScopeErrorForRoot, getStructuredError, notifyBestEffort } from '../utils/errors.js';
 
 // Import handlers
@@ -37,7 +37,7 @@ import {
 } from '../handlers/componentHandlers.js';
 
 import { getReactions, updateReactions } from '../handlers/prototypingHandlers.js';
-import { setMultipleTextContents, setTextStyle, textReplace } from '../handlers/textHandlers.js';
+import { setMultipleTextContents, setTextStyle, textReplace, setTextRangeStyle } from '../handlers/textHandlers.js';
 import { getAnnotations, setMultipleAnnotations } from '../handlers/annotationHandlers.js';
 import { getVariables, setBoundVariable, handleVariableRequest, deleteVariables } from '../handlers/variableHandlers.js';
 import { createStyle, applyStyle, deleteStyle } from '../handlers/styleHandlers.js';
@@ -49,6 +49,9 @@ import { findNodes } from '../handlers/findNodesHandler.js';
 import { setNodeVisibility } from '../handlers/nodeStateHandlers.js';
 import { manageInstance } from '../handlers/instanceManageHandlers.js';
 import { getViewport, setViewport } from '../handlers/viewportHandlers.js';
+import { setNodeConstraints } from '../handlers/constraintHandlers.js';
+import { getSelection } from '../handlers/selectionHandlers.js';
+import { managePage } from '../handlers/pageHandlers.js';
 import { parseNodeIdFromUrl } from '../utils/scopeLink.js';
 
 
@@ -652,6 +655,11 @@ async function handleCommand(command: any, params: any) {
             await validateSingleNodeWrite(params, { checkLocked: true });
             return await setTextStyle(params);
 
+        // figma-mcp-server 定制：text_set_range_style 局部富文本样式
+        case "text_set_range_style":
+            await validateSingleNodeWrite(params, { checkLocked: true });
+            return await setTextRangeStyle(params);
+
         case "annotation_set":
             if (!state.allowEditNode) throw new Error(ERRORS.READ_ONLY_MODE);
             if (!params || !params.annotations || !Array.isArray(params.annotations)) throw new Error("Missing or Invalid annotations parameter");
@@ -922,6 +930,30 @@ async function handleCommand(command: any, params: any) {
             return await getViewport(params);
         case "viewport_set":
             return await setViewport(params);
+        case "selection_get":
+            return await getSelection(params);
+
+        // figma-mcp-server 定制：node_set_constraints 经典布局约束
+        case "node_set_constraints":
+            await validateSingleNodeWrite(params, { checkLocked: true });
+            return await setNodeConstraints(params);
+
+        // figma-mcp-server 定制：page_manage 页面管理（需可编辑连接；禁止删除包含当前编辑范围根节点的页面）
+        case "page_manage": {
+            if (!state.allowEditNode) throw new Error(ERRORS.READ_ONLY_MODE);
+            if (!params || typeof params.action !== "string") throw new Error("Missing action parameter");
+            if (params.action === "delete") {
+                if (!params.pageId) throw new Error("Missing pageId parameter for action 'delete'");
+                const scopeRoot = state.scopeRootId ? await figma.getNodeByIdAsync(state.scopeRootId) : null;
+                if (scopeRoot) {
+                    const scopePage = scopeRoot.type === "PAGE" ? scopeRoot : (getContainingPageNode(scopeRoot) as PageNode | null);
+                    if (scopePage && scopePage.id === params.pageId) {
+                        throw new Error("Operation Denied: Cannot delete the page containing the current Editable Scope root; re-scope to another page first or ask the user to select a different scope.");
+                    }
+                }
+            }
+            return await managePage(params);
+        }
         case "variable_list":
             return await getVariables(params);
 

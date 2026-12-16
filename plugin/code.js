@@ -6807,6 +6807,153 @@ ${code}
       coverage: pageLoads.coverage()
     });
   }
+  async function setTextRangeStyle(params) {
+    const {
+      nodeId,
+      ranges,
+      find,
+      caseSensitive = true,
+      all = true,
+      fontName,
+      fontSize,
+      color,
+      textDecoration,
+      textCase,
+      letterSpacing,
+      lineHeight,
+      hyperlink
+    } = params || {};
+    const node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) {
+      throw new Error(`Node with ID ${nodeId} not found`);
+    }
+    if (node.type !== "TEXT") {
+      throw new Error(`Node is not a text node (got ${node.type})`);
+    }
+    const textNode = node;
+    const chars = textNode.characters;
+    const hasRanges = Array.isArray(ranges) && ranges.length > 0;
+    const hasFind = typeof find === "string" && find.length > 0;
+    if (hasRanges === hasFind) {
+      throw new Error("Provide exactly one of `ranges` or `find` to select the text range");
+    }
+    const resolvedRanges = [];
+    if (hasRanges) {
+      for (const r of ranges) {
+        if (!r || !Number.isInteger(r.start) || !Number.isInteger(r.end) || r.start < 0 || r.end <= r.start || r.end > chars.length) {
+          throw new Error(`Invalid range [${r && r.start}, ${r && r.end}) for node '${textNode.name}' (character count: ${chars.length})`);
+        }
+        resolvedRanges.push({ start: r.start, end: r.end });
+      }
+    } else {
+      const haystack = caseSensitive ? chars : chars.toLowerCase();
+      const needle = caseSensitive ? find : find.toLowerCase();
+      let cursor = 0;
+      while (true) {
+        const idx = haystack.indexOf(needle, cursor);
+        if (idx === -1) break;
+        resolvedRanges.push({ start: idx, end: idx + find.length });
+        if (!all) break;
+        cursor = idx + Math.max(1, find.length);
+      }
+      if (resolvedRanges.length === 0) {
+        throw new Error(`No matching text range found for '${find}' in node '${textNode.name}'`);
+      }
+    }
+    const applied = [];
+    if (fontName !== void 0) {
+      if (!fontName || typeof fontName.family !== "string" || typeof fontName.style !== "string") {
+        throw new Error("Invalid fontName: expected { family, style }");
+      }
+      applied.push("fontName");
+    }
+    if (fontSize !== void 0) {
+      if (typeof fontSize !== "number" || !(fontSize > 0) || !isFinite(fontSize)) {
+        throw new Error("fontSize must be a positive number");
+      }
+      applied.push("fontSize");
+    }
+    let solidPaint = null;
+    if (color !== void 0) {
+      const opacity = color && color.a === void 0 ? 1 : color && color.a;
+      const channels = [color && color.r, color && color.g, color && color.b, opacity];
+      if (!channels.every((v) => typeof v === "number" && isFinite(v) && v >= 0 && v <= 1)) {
+        throw new Error("Invalid color: r/g/b (and optional a) must be numbers between 0 and 1");
+      }
+      solidPaint = [{ type: "SOLID", color: { r: channels[0], g: channels[1], b: channels[2] }, opacity: channels[3] }];
+      applied.push("color");
+    }
+    if (textDecoration !== void 0) {
+      if (["NONE", "UNDERLINE", "STRIKETHROUGH"].indexOf(textDecoration) === -1) {
+        throw new Error("Invalid textDecoration value");
+      }
+      applied.push("textDecoration");
+    }
+    if (textCase !== void 0) {
+      if (["ORIGINAL", "UPPER", "LOWER", "TITLE", "SMALL_CAPS", "SMALL_CAPS_FORCED"].indexOf(textCase) === -1) {
+        throw new Error("Invalid textCase value");
+      }
+      applied.push("textCase");
+    }
+    if (letterSpacing !== void 0) {
+      if (!letterSpacing || typeof letterSpacing.value !== "number" || !isFinite(letterSpacing.value) || letterSpacing.unit !== "PIXELS" && letterSpacing.unit !== "PERCENT") {
+        throw new Error("Invalid letterSpacing: expected { value, unit: 'PIXELS' | 'PERCENT' }");
+      }
+      applied.push("letterSpacing");
+    }
+    if (lineHeight !== void 0) {
+      const validLineHeight = lineHeight && (lineHeight.unit === "AUTO" || (lineHeight.unit === "PIXELS" || lineHeight.unit === "PERCENT") && typeof lineHeight.value === "number" && isFinite(lineHeight.value) && lineHeight.value > 0);
+      if (!validLineHeight) {
+        throw new Error("Invalid lineHeight: expected { unit: 'AUTO' } or { value: positive number, unit: 'PIXELS' | 'PERCENT' }");
+      }
+      applied.push("lineHeight");
+    }
+    if (hyperlink !== void 0) {
+      if (hyperlink !== null && (typeof hyperlink !== "string" || hyperlink.length === 0)) {
+        throw new Error("Invalid hyperlink: expected a non-empty URL string or null");
+      }
+      applied.push("hyperlink");
+    }
+    if (applied.length === 0) {
+      throw new Error("Missing style parameter: provide at least one of fontName, fontSize, color, textDecoration, textCase, letterSpacing, lineHeight, hyperlink");
+    }
+    try {
+      if (textNode.fontName === figma.mixed) {
+        await loadAllFontsForNode(textNode);
+      } else {
+        await figma.loadFontAsync(textNode.fontName);
+      }
+      if (fontName) {
+        await figma.loadFontAsync({ family: fontName.family, style: fontName.style });
+      }
+    } catch (error) {
+      throw new Error(`Failed to load font for range styling: ${describeError(error)}`);
+    }
+    try {
+      for (const r of resolvedRanges) {
+        if (fontName) textNode.setRangeFontName(r.start, r.end, { family: fontName.family, style: fontName.style });
+        if (fontSize !== void 0) textNode.setRangeFontSize(r.start, r.end, fontSize);
+        if (solidPaint) textNode.setRangeFills(r.start, r.end, solidPaint);
+        if (textDecoration !== void 0) textNode.setRangeTextDecoration(r.start, r.end, textDecoration);
+        if (textCase !== void 0) textNode.setRangeTextCase(r.start, r.end, textCase);
+        if (letterSpacing !== void 0) textNode.setRangeLetterSpacing(r.start, r.end, letterSpacing);
+        if (lineHeight !== void 0) textNode.setRangeLineHeight(r.start, r.end, lineHeight);
+        if (hyperlink !== void 0) textNode.setRangeHyperlink(r.start, r.end, hyperlink);
+      }
+    } catch (error) {
+      throw new Error(`Failed to set text range style on '${textNode.name}': ${describeError(error)}`);
+    }
+    return {
+      success: true,
+      id: textNode.id,
+      name: textNode.name,
+      type: "TEXT",
+      characterCount: chars.length,
+      rangesApplied: resolvedRanges.length,
+      ranges: resolvedRanges.map((r) => ({ start: r.start, end: r.end, text: chars.slice(r.start, r.end) })),
+      applied
+    };
+  }
 
   // plugin/handlers/annotationHandlers.ts
   function withAnnotationPropertyRecovery(message) {
@@ -9426,6 +9573,158 @@ Processing annotation ${i + 1}/${annotations.length}:`,
     return result;
   }
 
+  // plugin/handlers/constraintHandlers.ts
+  var CONSTRAINT_VALUES = ["MIN", "CENTER", "MAX", "STRETCH", "SCALE"];
+  async function setNodeConstraints(params) {
+    var _a, _b;
+    const { nodeId, horizontal, vertical } = params || {};
+    if (!nodeId) {
+      throw new Error("Missing nodeId parameter");
+    }
+    if (horizontal === void 0 && vertical === void 0) {
+      throw new Error("Missing constraint parameter: provide horizontal and/or vertical");
+    }
+    if (horizontal !== void 0 && CONSTRAINT_VALUES.indexOf(horizontal) === -1) {
+      throw new Error("Invalid horizontal constraint value");
+    }
+    if (vertical !== void 0 && CONSTRAINT_VALUES.indexOf(vertical) === -1) {
+      throw new Error("Invalid vertical constraint value");
+    }
+    const node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) {
+      throw new Error(`Node with ID ${nodeId} not found`);
+    }
+    const parent = node.parent;
+    if (parent && "layoutMode" in parent && parent.layoutMode !== "NONE") {
+      throw new Error(
+        `Operation Denied: Node '${node.name}' is a direct child of an auto-layout frame; Figma ignores classic constraints there. Use layoutAlign/layoutGrow/layoutPositioning (or layoutPositioning: "ABSOLUTE") via node_set_auto_layout instead.`
+      );
+    }
+    if (!("constraints" in node)) {
+      throw new Error(
+        `Node type ${node.type} does not support constraints (Group/BooleanOperation nodes constrain their children instead; target a child or frame layer).`
+      );
+    }
+    const current = node.constraints || {};
+    const next = {
+      horizontal: (_a = horizontal != null ? horizontal : current.horizontal) != null ? _a : "MIN",
+      vertical: (_b = vertical != null ? vertical : current.vertical) != null ? _b : "MIN"
+    };
+    node.constraints = next;
+    return {
+      success: true,
+      id: node.id,
+      name: node.name,
+      type: node.type,
+      constraints: node.constraints
+    };
+  }
+
+  // plugin/handlers/selectionHandlers.ts
+  function round32(value) {
+    return Math.round(value * 1e3) / 1e3;
+  }
+  async function getSelection(_params) {
+    const page = figma.currentPage;
+    const selected = page.selection || [];
+    const nodes = selected.map((node) => {
+      const entry = { id: node.id, name: node.name, type: node.type };
+      try {
+        const bbox = node.absoluteBoundingBox;
+        if (bbox && typeof bbox === "object") {
+          entry.bbox = {
+            x: round32(bbox.x),
+            y: round32(bbox.y),
+            width: round32(bbox.width),
+            height: round32(bbox.height)
+          };
+        }
+      } catch (e) {
+      }
+      return entry;
+    });
+    return {
+      success: true,
+      pageId: page.id,
+      pageName: page.name,
+      count: nodes.length,
+      nodes
+    };
+  }
+
+  // plugin/handlers/pageHandlers.ts
+  function summarizePages(action, extra = {}) {
+    return Object.assign({
+      success: true,
+      action,
+      pageCount: figma.root.children.length,
+      currentPageId: figma.currentPage.id,
+      pages: figma.root.children.map((p) => ({ pageId: p.id, pageName: p.name }))
+    }, extra);
+  }
+  async function managePage(params) {
+    const { action, pageId, name, index } = params || {};
+    const validActions = ["create", "rename", "delete", "move"];
+    if (validActions.indexOf(action) === -1) {
+      throw new Error(`Invalid action: expected one of ${validActions.join(", ")}`);
+    }
+    try {
+      if (action === "create") {
+        if (typeof name !== "string" || name.trim().length === 0) {
+          throw new Error("Missing or empty page name (required for create)");
+        }
+        const page = figma.createPage();
+        page.name = name;
+        await figma.setCurrentPageAsync(page);
+        return summarizePages(action, { pageId: page.id, pageName: page.name });
+      }
+      if (typeof pageId !== "string" || pageId.length === 0) {
+        throw new Error(`Missing pageId parameter for action '${action}'`);
+      }
+      const target = figma.root.children.find((p) => p.id === pageId);
+      if (!target) {
+        throw new Error(`Page not found with ID: ${pageId}`);
+      }
+      if (action === "rename") {
+        if (typeof name !== "string" || name.trim().length === 0) {
+          throw new Error("Missing or empty page name (required for rename)");
+        }
+        target.name = name;
+        return summarizePages(action, { pageId: target.id, pageName: target.name });
+      }
+      if (action === "delete") {
+        if (figma.root.children.length <= 1) {
+          throw new Error("Operation Denied: Cannot delete the last remaining page in the document.");
+        }
+        const deletedPageId = target.id;
+        const deletedPageName = target.name;
+        if (deletedPageId === figma.currentPage.id) {
+          const idx = figma.root.children.indexOf(target);
+          const fallback = figma.root.children[idx + 1] || figma.root.children[idx - 1];
+          await figma.setCurrentPageAsync(fallback);
+        }
+        target.remove();
+        return summarizePages(action, { deletedPageId, deletedPageName });
+      }
+      if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= figma.root.children.length) {
+        throw new Error(`Invalid page index: expected an integer between 0 and ${figma.root.children.length - 1}`);
+      }
+      if (typeof figma.loadAllPagesAsync === "function") {
+        await figma.loadAllPagesAsync();
+      }
+      const orderBefore = figma.root.children.map((p) => p.id).join(",");
+      figma.root.insertChild(index, target);
+      const actualIndex = figma.root.children.findIndex((p) => p.id === target.id);
+      const orderAfter = figma.root.children.map((p) => p.id).join(",");
+      if (orderAfter === orderBefore || actualIndex !== index) {
+        throw new Error(`Figma did not apply the page reorder (expected index ${index}, landed at ${actualIndex}); page order was left unchanged.`);
+      }
+      return summarizePages(action, { pageId: target.id, pageName: target.name, pageIndex: actualIndex });
+    } catch (error) {
+      throw new Error(`page_manage ${action} failed: ${describeError(error)}`);
+    }
+  }
+
   // plugin/utils/scopeLink.ts
   function parseNodeIdFromUrl(url) {
     if (typeof url !== "string") return null;
@@ -9910,6 +10209,10 @@ Processing annotation ${i + 1}/${annotations.length}:`,
       case "text_set_style":
         await validateSingleNodeWrite(params, { checkLocked: true });
         return await setTextStyle(params);
+      // figma-mcp-server 定制：text_set_range_style 局部富文本样式
+      case "text_set_range_style":
+        await validateSingleNodeWrite(params, { checkLocked: true });
+        return await setTextRangeStyle(params);
       case "annotation_set":
         if (!state.allowEditNode) throw new Error(ERRORS.READ_ONLY_MODE);
         if (!params || !params.annotations || !Array.isArray(params.annotations)) throw new Error("Missing or Invalid annotations parameter");
@@ -10125,6 +10428,28 @@ Processing annotation ${i + 1}/${annotations.length}:`,
         return await getViewport(params);
       case "viewport_set":
         return await setViewport(params);
+      case "selection_get":
+        return await getSelection(params);
+      // figma-mcp-server 定制：node_set_constraints 经典布局约束
+      case "node_set_constraints":
+        await validateSingleNodeWrite(params, { checkLocked: true });
+        return await setNodeConstraints(params);
+      // figma-mcp-server 定制：page_manage 页面管理（需可编辑连接；禁止删除包含当前编辑范围根节点的页面）
+      case "page_manage": {
+        if (!state.allowEditNode) throw new Error(ERRORS.READ_ONLY_MODE);
+        if (!params || typeof params.action !== "string") throw new Error("Missing action parameter");
+        if (params.action === "delete") {
+          if (!params.pageId) throw new Error("Missing pageId parameter for action 'delete'");
+          const scopeRoot = state.scopeRootId ? await figma.getNodeByIdAsync(state.scopeRootId) : null;
+          if (scopeRoot) {
+            const scopePage = scopeRoot.type === "PAGE" ? scopeRoot : getContainingPageNode(scopeRoot);
+            if (scopePage && scopePage.id === params.pageId) {
+              throw new Error("Operation Denied: Cannot delete the page containing the current Editable Scope root; re-scope to another page first or ask the user to select a different scope.");
+            }
+          }
+        }
+        return await managePage(params);
+      }
       case "variable_list":
         return await getVariables(params);
       case "variable_manage":

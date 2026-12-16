@@ -43,4 +43,38 @@ export function registerPageTools(server: McpServer) {
             return toolResult(result);
         }
     );
+
+    // figma-mcp-server 定制：page_manage —— 页面新建/重命名/排序/删除
+    server.registerTool(
+        "page_manage",
+        {
+            title: "Manage Pages",
+            description: "Create, rename, reorder, or delete pages in the Figma document: `create` (`name` required; switches to the new page), `rename` (`pageId` + `name`), `move` (`pageId` + 0-based `index` among document pages), `delete` (`pageId`; refuses to delete the last remaining page and switches away first if deleting the active page). Destructive for `delete` — page contents are removed; call `page_info` first to confirm the page and its contents. Requires an editable plugin connection (not read-only mode); page operations are restricted to the editable scope's page.",
+            inputSchema: z.object({
+                action: z.enum(["create", "rename", "delete", "move"]).describe("Page operation to perform"),
+                pageId: z.string().optional().describe("Target page ID (required for rename, delete, move; use page_info to list)"),
+                name: z.string().optional().describe("Page name (required for create and rename)"),
+                index: z.number().int().min(0).optional().describe("Zero-based target page index (required for move)"),
+            }),
+            outputSchema: looseOutput({
+                success: z.boolean().optional().describe("Whether the page operation succeeded"),
+                action: z.string().optional().describe("Operation performed"),
+                pageId: z.string().optional().describe("Affected page ID"),
+                pageName: z.string().optional().describe("Affected page name"),
+                deletedPageId: z.string().optional().describe("Deleted page ID"),
+                deletedPageName: z.string().optional().describe("Deleted page name"),
+                pageIndex: z.number().optional().describe("New zero-based page index"),
+                pageCount: z.number().optional().describe("Resulting page count"),
+                currentPageId: z.string().optional().describe("Active page ID after the operation"),
+                pages: z.array(z.object({ pageId: z.string(), pageName: z.string() })).optional().describe("Document pages in order"),
+            }),
+            annotations: {
+                openWorldHint: true
+            }
+        },
+        async (params: any) => {
+            const result = await sendCommandToFigma("page_manage", params);
+            return toolResult(result);
+        }
+    );
 }
