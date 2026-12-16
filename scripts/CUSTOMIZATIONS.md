@@ -5,7 +5,7 @@
 共 158 处：
 
 - `src/bridge/client.ts:18` — // figma-mcp-server 定制：多频道——handler 重建 params 时会把顶层 channel 丢掉（如
-- `src/bridge/client.ts:174` — // figma-mcp-server 定制：use_figma 只读脚本
+- `src/bridge/client.ts:174` — // figma-mcp-server 定制：use_figma 脚本
 - `src/bridge/client.ts:217` — // figma-mcp-server 定制：多频道——单连接可绑定多个频道（broker 多频道池）。
 - `src/bridge/client.ts:248` — /** figma-mcp-server 定制：多频道——命令帧的目标频道（代次校验按频道独立） */
 - `src/bridge/client.ts:335` — // figma-mcp-server 定制：多频道——只失效帧里点名的那个频道，其余绑定不受影响
@@ -74,7 +74,7 @@
 - `src/tools/instance.ts:17` — // figma-mcp-server 定制：统一 propertyName 措辞
 - `src/tools/instance.ts:19` — // figma-mcp-server 定制：补充本地节点 ID/库 key 与 BOOLEAN 字符串形态
 - `src/tools/instance.ts:42` — // figma-mcp-server 定制：实际仅返回 overridesCount
-- `src/tools/node.ts:121` — // figma-mcp-server 定制：use_figma 只读脚本执行（最小版本）
+- `src/tools/node.ts:121` — // figma-mcp-server 定制：use_figma 脚本执行（受控读写）
 - `src/tools/node.ts:157` — // figma-mcp-server 定制：描述补 auto-layout 限制
 - `src/tools/node.ts:162` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
 - `src/tools/node.ts:164` — // figma-mcp-server 定制：坐标系契约，默认 parent=父级相对
@@ -119,13 +119,13 @@
 - `src/tools/variable.ts:242` — // figma-mcp-server 定制：ADD_MODE 返回 modeId 与 created
 - `src/tools/variable.ts:270` — // figma-mcp-server 定制：与 variableIds 平行等长
 - `src/tools/variable.ts:282` — // figma-mcp-server 定制：handler 返回 deleted/deletedCollection，无 message
-- `src/protocol/errorCodes.ts:74` — // figma-mcp-server 定制：use_figma 只读脚本（授权/只读拒绝/超时）
+- `src/protocol/errorCodes.ts:74` — // figma-mcp-server 定制：use_figma 脚本（授权/权限拒绝/超时）
 - `src/protocol/errorCodes.ts:137` — // figma-mcp-server 定制：CHANNEL_NOT_FOUND 为死码——socket 层拒连已改用 PLUGIN_PEER_UNAVAILABLE，全仓库无产生点，保留定义仅作 ratified 契约存档
 - `src/protocol/version.ts:1` — // figma-mcp-server 定制版（上游 readRootPackageMetadata 已删）：频道握手的 serverVersion 必须和
-- `plugin/code.js:7257` — // figma-mcp-server 定制: 多频道——clientStorage 跨窗口共享，单码会在两个 Figma 窗口撞车；
-- `plugin/code.js:7265` — // figma-mcp-server 定制：use_figma 只读脚本执行授权（默认关，需用户在插件 UI 显式勾选）
-- `plugin/code.js:8635` — // figma-mcp-server 定制：create_section 分发
-- `plugin/code.js:8792` — // figma-mcp-server 定制：use_figma 只读脚本执行（最小版本）
+- `plugin/code.js:7636` — // figma-mcp-server 定制: 多频道——clientStorage 跨窗口共享，单码会在两个 Figma 窗口撞车；
+- `plugin/code.js:7644` — // figma-mcp-server 定制：use_figma 只读脚本执行授权（默认关，需用户在插件 UI 显式勾选）
+- `plugin/code.js:9014` — // figma-mcp-server 定制：create_section 分发
+- `plugin/code.js:9171` — // figma-mcp-server 定制：use_figma 只读脚本执行（最小版本）
 - `plugin/handlers/componentHandlers.ts:341` — // figma-mcp-server 定制：maxDimension 上限保护——防止误传大 scale 导出 4x 巨图写爆磁盘
 - `plugin/handlers/componentHandlers.ts:361` — // figma-mcp-server 定制：按 maxDimension 收敛 scale（raster 格式）
 - `plugin/handlers/nodeCreators.ts:91` — // figma-mcp-server 定制：coordinateSpace=canvas 时把画布绝对坐标换算成父级相对坐标（默认 parent=旧行为，将切换 canvas 默认另行通知）
@@ -139,7 +139,7 @@
 - `plugin/handlers/prototypingHandlers.ts:206` — // figma-mcp-server 定制：NAVIGATE 目标预校验——Figma API 的错误把"目标不存在/非顶层/跨页"混成一句，
 - `plugin/handlers/prototypingHandlers.ts:236` — // figma-mcp-server 定制：Figma API 可能抛非 Error 值（undefined/字符串），必须安全序列化，否则错误链路断成 "undefined"
 - `plugin/handlers/prototypingHandlers.ts:238` — // figma-mcp-server 定制：Figma 内部超时的文案说"check your internet"有误导——实际是插件↔Figma 桌面端连接问题
-- `plugin/handlers/scriptHandlers.ts:5` — * figma-mcp-server 定制：use_figma 最小版本入口。
+- `plugin/handlers/scriptHandlers.ts:5` — * figma-mcp-server 定制：use_figma 脚本入口。
 - `plugin/handlers/stylingHandlers.ts:43` — // figma-mcp-server 定制：gradient 计入模式计数，否则 gradient-only 会在此被误拦（gradient 分支变死代码）
 - `plugin/handlers/stylingHandlers.ts:84` — // figma-mcp-server 定制：gradientTransform 便捷角度 —— 支持 number 或 {angle:number}（度，顺时针，0=从上到下渐变，180=向上），
 - `plugin/handlers/stylingHandlers.ts:89` — // figma-mcp-server 定制：gradientTransform 便捷角度 —— 支持 number、{angle:number}，或 gradient 兄弟键 angle（设计会话实测的调用形态）
@@ -161,4 +161,4 @@
 - `plugin/src/main.ts:798` — // figma-mcp-server 定制：use_figma 只读脚本执行（最小版本）
 - `plugin/utils/helpers.ts:35` — // figma-mcp-server 定制：后台让步不依赖 setTimeout。
 - `plugin/utils/nodeUtils.ts:376` — * figma-mcp-server 定制：计算某节点在画布上的绝对原点。
-- `plugin/utils/scriptSandbox.ts:2` — * figma-mcp-server 定制：use_figma 最小版本 —— 在插件沙箱内执行 AI 提供的只读脚本。
+- `plugin/utils/scriptSandbox.ts:2` — * figma-mcp-server 定制：use_figma 脚本沙箱 —— 在插件沙箱内执行 AI 提供的脚本。

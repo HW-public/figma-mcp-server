@@ -118,14 +118,14 @@ export function registerNodeTools(server: McpServer) {
         }
     );
 
-    // figma-mcp-server 定制：use_figma 只读脚本执行（最小版本）
+    // figma-mcp-server 定制：use_figma 脚本执行（受控读写）
     server.registerTool(
         "use_figma",
         {
-            title: "Run Figma Script (Read-Only)",
-            description: "Run a JavaScript snippet (body of an async function) in the Figma plugin sandbox with a read-only `figma` facade, and return its value as `result`. Use for custom read queries that the fixed tools don't cover; prefer `node_info` / `page_info` / `variable_list` / `style_list` when they suffice. Read-only guard: the injected `figma` object only exposes read methods (getNodeByIdAsync, getStyleByIdAsync, getLocal*StylesAsync, listAvailableFontsAsync) and `figma.variables.get*Async`, plus `figma.root` / `figma.currentPage`; any write/mutation method or property assignment throws `SCRIPT_API_DENIED`. Requires the user to tick '允许 AI 执行只读脚本（use_figma）' in the Figma plugin UI and reconnect; otherwise returns `SCRIPT_EXECUTION_DISABLED`. Scripts must `return` a JSON-serializable value. Captured console output is returned in `logs` (max 100 entries). Default timeout 15s (max 60s); results above `maxResultBytes` (default 20000, max 200000) are truncated to a string with `truncated: true`.",
+            title: "Run Figma Script",
+            description: "Run a JavaScript snippet (body of an async function) in the Figma plugin sandbox with a permission-guarded `figma` facade, and return its value as `result`. Prefer fixed tools when they suffice; use this for custom queries or multi-step scripts. Reads (`figma.getNodeByIdAsync`, `getStyleByIdAsync`, `getLocal*StylesAsync`, `listAvailableFontsAsync`, `figma.variables.get*Async`, `figma.root` / `figma.currentPage`) are available when authorized. Writes are enabled only when the plugin connection has an editable scope (page/layer link): node property assignment and mutating methods (`create*`, `appendChild`/`insertChild`, `remove`, `resize`/`rescale`, `clone`, `setBoundVariable`, `setReactionsAsync`, text `insertCharacters`/`deleteCharacters`/`setRange*`, `group`/`flatten`/`ungroup`/boolean ops) reuse the fixed tools' editable-scope, locked-layer, component-instance, and scope-root checks; creating nodes requires the current page to be inside the editable scope. Variable writes require the '允许 AI 修改变量' toggle; style writes require the '允许 AI 修改样式' toggle. A read-only connection rejects writes with `READ_ONLY_MODE`. Requires the user to tick '允许 AI 执行脚本' in the Figma plugin UI and reconnect (`SCRIPT_EXECUTION_DISABLED` otherwise). Scripts must `return` a JSON-serializable value. Captured console output is returned in `logs` (max 100 entries). Default timeout 15s (max 60s); results above `maxResultBytes` (default 20000, max 200000) are truncated to a string with `truncated: true`.",
             inputSchema: z.object({
-                code: z.string().min(1).max(100000).describe("JavaScript source for the body of an async function. Use `await figma.*` read APIs and `return` a JSON-serializable value."),
+                code: z.string().min(1).max(100000).describe("JavaScript source for the body of an async function. Use `await figma.*` APIs and `return` a JSON-serializable value."),
                 timeoutMs: z.number().int().min(1000).max(60000).optional().describe("Execution timeout in milliseconds (default 15000)"),
                 maxResultBytes: z.number().int().min(1000).max(200000).optional().describe("Maximum serialized result size in characters before truncation (default 20000)"),
             }),
@@ -135,7 +135,7 @@ export function registerNodeTools(server: McpServer) {
                 truncated: z.boolean().optional().describe("True when the serialized result exceeded maxResultBytes and was truncated to a string prefix"),
             }),
             annotations: {
-                readOnlyHint: true,
+                readOnlyHint: false,
                 openWorldHint: true
             }
         },

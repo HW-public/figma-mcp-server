@@ -178,7 +178,7 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 **Live 通道（figma-edit-mcp 代理，47 个）**
 - `channel_join` — 一般无需手动，broker 自动管理持久化频道；换频道直接再调一次 `channel_join` 即可
 - `page_info` / `node_info` — 读当前打开的文件（写操作前先 discover）
-- `use_figma` — **只读脚本沙箱（最小版本）**：在插件沙箱内执行一段 async 函数体脚本，注入只读 `figma` 门面（只放行只读方法与 `figma.variables` 只读查询，写入/属性赋值抛 `SCRIPT_API_DENIED`）；需在插件 UI 勾选“允许 AI 执行只读脚本（use_figma）”并重连，默认 15s 超时、结果超过 `maxResultBytes` 截断为字符串
+- `use_figma` — **受控脚本沙箱**：在插件沙箱内执行一段 async 函数体脚本，注入权限受控的 `figma` 门面；只读连接仅可查询，连接可编辑范围后可创建/修改/删除范围内节点（复用锁定、组件实例与 scope root 校验），变量/样式写入分别受“允许 AI 修改变量/修改样式”开关约束；需在插件 UI 勾选“允许 AI 执行脚本”并重连，默认 15s 超时、结果超过 `maxResultBytes` 截断为字符串
 - `create_frame` / `create_shape` / `create_text` / `create_component` 等 — 画布写入
 - `node_set_fill` / `node_set_corner_radius` / `text_set_content` 等 — 修改
 - `batch_execute` — **批量执行**：一次调用传 ops 数组（≤200 项），broker 内串行执行并逐项返回结果；写大量节点时优先用它替代循环单调

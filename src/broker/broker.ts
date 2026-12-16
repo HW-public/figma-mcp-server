@@ -176,14 +176,14 @@ const TRANSLATE_CODE_DICT: Record<string, string> = {
     ANNOTATION_CATEGORY_NOT_FOUND: '[中文] 注释分类不存在：annotation_list 读取有效分类 id 后重试',
     SCOPE_INVALID: '[中文] 可编辑范围无效：请在插件里重新设置 Link to Selection 范围',
     MISSING_SOURCE_INSTANCE_ID: '[中文] 缺少源组件实例 ID：请先 instance_get_overrides 读取当前实例 id，原样传回',
-    // —— use_figma 只读脚本 ——
-    SCRIPT_EXECUTION_DISABLED: '[中文] use_figma 未授权：请在 Figma 插件里勾选“允许 AI 执行只读脚本（use_figma）”并重新连接',
-    SCRIPT_API_DENIED: '[中文] use_figma 只读模式拒绝：脚本只能调用只读 API，不能写入画布',
+    // —— use_figma 脚本（受控读写） ——
+    SCRIPT_EXECUTION_DISABLED: '[中文] use_figma 未授权：请在 Figma 插件里勾选“允许 AI 执行脚本”并重新连接',
+    SCRIPT_API_DENIED: '[中文] use_figma 脚本权限拒绝：该 API 不在白名单内，或目标资源为远程库只读/受范围保护',
     SCRIPT_TIMEOUT: '[中文] use_figma 脚本执行超时：缩小查询范围或调大 timeoutMs（上限 60s）',
 };
 
-// figma-mcp-server 定制: 风暴读缓存——只读工具名单（src/tools/ 里 annotations.readOnlyHint=true 的全部 9 个，
-// 逐个核对）；不在名单内的一律视为写工具：成功返回后清空整个读缓存（失败不清，数据没变）
+// figma-mcp-server 定制: 风暴读缓存——只读工具名单（src/tools/ 里 annotations.readOnlyHint=true 的 9 个，
+// 逐个核对）；不在名单内的一律视为写工具（含可写脚本 use_figma）：成功返回后清空整个读缓存（失败不清，数据没变）
 const READ_ONLY_TOOLS = new Set([
     'node_info',
     'page_info',
@@ -194,8 +194,6 @@ const READ_ONLY_TOOLS = new Set([
     'reaction_list',
     'style_list',
     'variable_list',
-    // figma-mcp-server 定制：use_figma 只读脚本（最小版本）同样可缓存
-    'use_figma',
 ]);
 
 // figma-mcp-server 定制: 缓存键规范化——递归排序对象 key 后 JSON.stringify，避免键序差异导致 miss
