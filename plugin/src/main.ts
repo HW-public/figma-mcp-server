@@ -11,6 +11,8 @@ import { ERRORS, REFUSALS, formatScopeError as formatScopeErrorForRoot, getStruc
 
 // Import handlers
 import { getNodesInfo, getPagesInfo } from '../handlers/nodeReaders.js';
+// figma-mcp-server 定制：use_figma 只读脚本 handler
+import { executeFigmaScript } from '../handlers/scriptHandlers.js';
 import { createShape, createFrame, createSection, createText, cloneNode } from '../handlers/nodeCreators.js';
 import { transformNode, deleteMultipleNodes, viewNavigate, setNodeName, groupNodes, ungroupNodes, flattenNode, insertChild } from '../handlers/nodeModifiers.js';
 import { setFillColor, setStroke, setCornerRadius, setEffects } from '../handlers/stylingHandlers.js';
@@ -53,7 +55,9 @@ const state: any = {
     scopeRootId: null,
     allowEditNode: false, // false | "page" | "node"
     allowEditVariable: false,
-    allowEditStyle: false
+    allowEditStyle: false,
+    // figma-mcp-server 定制：use_figma 只读脚本执行授权（默认关，需用户在插件 UI 显式勾选）
+    allowUseFigma: false
 };
 
 export function getPluginState() {
@@ -319,12 +323,14 @@ figma.ui.onmessage = async (msg: any) => {
                 state.allowEditNode = msg.scopeNodeType === "PAGE" ? "page" : "node";
                 state.allowEditVariable = !!msg.allowEditVariable;
                 state.allowEditStyle = !!msg.allowEditStyle;
+                state.allowUseFigma = !!msg.allowUseFigma;
                 notifyBestEffort(`Scope locked to node: ${msg.scopeNodeId}`);
             } else {
                 state.scopeRootId = null;
                 state.allowEditNode = false;
                 state.allowEditVariable = !!msg.allowEditVariable;
                 state.allowEditStyle = !!msg.allowEditStyle;
+                state.allowUseFigma = !!msg.allowUseFigma;
                 notifyBestEffort("Connected in Read-Only Mode for nodes");
             }
             // Scope readiness is authoritative here, after every permission
@@ -783,6 +789,9 @@ async function handleCommand(command: any, params: any) {
 
         case "page_info":
             return await getPagesInfo(params);
+        // figma-mcp-server 定制：use_figma 只读脚本执行（最小版本）
+        case "use_figma":
+            return await executeFigmaScript(params);
         case "node_info":
             // 1. Prepare nodeIds (Empty-args dispatch)
             const effectiveNodeIds = (params && params.nodeIds && Array.isArray(params.nodeIds) && params.nodeIds.length > 0) 

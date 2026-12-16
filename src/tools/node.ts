@@ -118,6 +118,37 @@ export function registerNodeTools(server: McpServer) {
         }
     );
 
+    // figma-mcp-server 定制：use_figma 只读脚本执行（最小版本）
+    server.registerTool(
+        "use_figma",
+        {
+            title: "Run Figma Script (Read-Only)",
+            description: "Run a JavaScript snippet (body of an async function) in the Figma plugin sandbox with a read-only `figma` facade, and return its value as `result`. Use for custom read queries that the fixed tools don't cover; prefer `node_info` / `page_info` / `variable_list` / `style_list` when they suffice. Read-only guard: the injected `figma` object only exposes read methods (getNodeByIdAsync, getStyleByIdAsync, getLocal*StylesAsync, listAvailableFontsAsync) and `figma.variables.get*Async`, plus `figma.root` / `figma.currentPage`; any write/mutation method or property assignment throws `SCRIPT_API_DENIED`. Requires the user to tick '允许 AI 执行只读脚本（use_figma）' in the Figma plugin UI and reconnect; otherwise returns `SCRIPT_EXECUTION_DISABLED`. Scripts must `return` a JSON-serializable value. Captured console output is returned in `logs` (max 100 entries). Default timeout 15s (max 60s); results above `maxResultBytes` (default 20000, max 200000) are truncated to a string with `truncated: true`.",
+            inputSchema: z.object({
+                code: z.string().min(1).max(100000).describe("JavaScript source for the body of an async function. Use `await figma.*` read APIs and `return` a JSON-serializable value."),
+                timeoutMs: z.number().int().min(1000).max(60000).optional().describe("Execution timeout in milliseconds (default 15000)"),
+                maxResultBytes: z.number().int().min(1000).max(200000).optional().describe("Maximum serialized result size in characters before truncation (default 20000)"),
+            }),
+            outputSchema: looseOutput({
+                result: z.any().optional().describe("Value returned by the script (JSON-safe; or a string prefix when truncated)"),
+                logs: z.array(z.string()).optional().describe("Captured console output from the script"),
+                truncated: z.boolean().optional().describe("True when the serialized result exceeded maxResultBytes and was truncated to a string prefix"),
+            }),
+            annotations: {
+                readOnlyHint: true,
+                openWorldHint: true
+            }
+        },
+        async ({ code, timeoutMs, maxResultBytes }: any) => {
+            const result = await sendCommandToFigma("use_figma", {
+                code,
+                timeoutMs,
+                maxResultBytes
+            });
+            return toolResult(result);
+        }
+    );
+
     // 2. Transform Node Tool
     server.registerTool(
         "node_transform",

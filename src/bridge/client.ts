@@ -171,6 +171,8 @@ export type FigmaCommand =
     | "node_apply_style"
     | "node_bind_variable"
     | "node_export_visual"
+    // figma-mcp-server 定制：use_figma 只读脚本
+    | "use_figma"
     // create
     | "create_shape"
     | "create_frame"

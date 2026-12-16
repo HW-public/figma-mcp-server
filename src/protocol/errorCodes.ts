@@ -71,6 +71,10 @@ export const PLUGIN_OPERATIONAL_CODES = [
     "PAGE_LOAD_TIMEOUT",
     "DOCUMENT_SCAN_INCOMPLETE",
     "VARIABLE_IN_USE",
+    // figma-mcp-server 定制：use_figma 只读脚本（授权/只读拒绝/超时）
+    "SCRIPT_EXECUTION_DISABLED",
+    "SCRIPT_API_DENIED",
+    "SCRIPT_TIMEOUT",
 ] as const;
 
 /**
