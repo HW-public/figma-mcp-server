@@ -20,7 +20,7 @@
   powershell -NoProfile -ExecutionPolicy Bypass -File .\update.ps1 -Action upgrade -Version 1.0.3
 #>
 param(
-  [string]$InstallDir = $(if ($PSScriptRoot) { Join-Path $PSScriptRoot 'release' } else { Join-Path $env:USERPROFILE 'figma-mcp-server' }),
+  [string]$InstallDir = '',
   [ValidateSet('auto','check','upgrade')]
   [string]$Action = 'auto',
   [string]$Version = 'latest',
@@ -30,8 +30,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+$ProgressPreference = 'SilentlyContinue'
 $ServerName = 'figma-mcp-server'
 $script:ClientFilter = $Clients
+$script:ProfileDir = if ($ProfileDir) { $ProfileDir } else { $env:USERPROFILE }
 
 # 共享逻辑（基础工具 / 镜像下载 / 客户端注册）
 # 本地找不到 _common.ps1 时（iex 单行安装 / 只下载了单脚本时），按多镜像降级从远程拉取
@@ -72,10 +75,15 @@ if (-not $commonPath) {
 }
 . $commonPath
 if ($script:CommonIsTemp) { Remove-Item $commonPath -Force -ErrorAction SilentlyContinue }
+Resolve-InstallDir $PSScriptRoot
 
 # --- 前置 ----------------------------------------------------------------------
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
   throw 'Node.js was not found on PATH. Install Node.js 20+ first: https://nodejs.org'
+}
+$nodeMajor = 0
+if (-not [int]::TryParse((node -p "process.versions.node.split('.')[0]").Trim(), [ref]$nodeMajor) -or $nodeMajor -lt 20) {
+  throw "需要 Node.js 20+（当前 $(node -v)），请先升级 Node.js: https://nodejs.org"
 }
 $repoMode = [bool]$PSScriptRoot
 $repoVersion = $null
@@ -87,17 +95,18 @@ $installedVersion = Get-InstalledVersion
 if (-not $installedVersion) {
   Write-Host "[!!] $InstallDir 下没有已安装版本。" -ForegroundColor Yellow
   Write-Host "     首次安装请运行：install.ps1" -ForegroundColor Yellow
-  if ($Action -eq 'upgrade') { exit 1 }
+  if ($Action -eq 'upgrade') { throw "未安装 figma-mcp-server，请先运行 install.ps1" }
 }
 
 # --- 解析目标版本 --------------------------------------------------------------
 $targetVersion = $null
 if ($Version -ne 'latest') {
   $targetVersion = $Version -replace '^v',''
+  if ($targetVersion -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "非法版本号：$Version" }
 } else {
   try {
     $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/HW-public/figma-mcp-server/releases/latest' `
-      -TimeoutSec 10 -Headers @{ 'User-Agent'='figma-mcp-server-updater'; 'Accept'='application/vnd.github+json' }
+      -TimeoutSec 15 -Headers @{ 'User-Agent'='figma-mcp-server-updater'; 'Accept'='application/vnd.github+json' }
     $targetVersion = $rel.tag_name -replace '^v',''
   } catch {
     throw "获取 latest release 失败（离线/限流？）：$($_.Exception.Message)`n可显式 -Version x.y.z 指定。"
@@ -142,44 +151,41 @@ if ($Action -eq 'check' -or $Action -eq 'auto') {
 # --- upgrade ------------------------------------------------------------------
 if ($targetVersion -eq $installedVersion) {
   Write-Host "[ok] 已是 v$targetVersion，无需升级" -ForegroundColor Green
+  Ensure-BrokerMatches -ExpectedVersion $targetVersion -WasRunning $false
   return
 }
 
 $versionsDir = Join-Path $InstallDir 'versions'
 $versionDir = Join-Path $versionsDir $targetVersion
+$previousTarget = Get-CurrentTarget
 
-if (Test-Path $versionDir) {
-  Write-Host "[ok] versions\$targetVersion 已存在，直接切换" -ForegroundColor Green
-} else {
-  New-Item -ItemType Directory -Force -Path $versionDir, (Join-Path $versionDir 'plugin') | Out-Null
-  if ($repoMode -and (Test-Path (Join-Path $PSScriptRoot 'dist\bundle\index.mjs'))) {
-    # 在仓库里跑：直接拷本地构建产物（版本必须与 package.json 一致，否则会装错内容）
-    Copy-Item (Join-Path $PSScriptRoot 'dist\bundle\index.mjs') (Join-Path $versionDir 'index.mjs') -Force
-    Copy-Item (Join-Path $PSScriptRoot 'dist\bundle\broker.mjs') (Join-Path $versionDir 'broker.mjs') -Force
-    Copy-Item (Join-Path $PSScriptRoot 'plugin\code.js') (Join-Path $versionDir 'plugin\code.js') -Force
-    Copy-Item (Join-Path $PSScriptRoot 'plugin\manifest.json') (Join-Path $versionDir 'plugin\manifest.json') -Force
-    Write-Host "[ok] 仓库产物已拷贝 -> $versionDir" -ForegroundColor Green
-  } else {
-    Install-ReleaseProduct -Version $targetVersion -VersionDir $versionDir
-  }
-  Set-Content (Join-Path $versionDir 'VERSION') $targetVersion -NoNewline
-}
+# 先准备并校验产物（下载到暂存目录，全部校验通过才落位），再停 broker 切换
+Install-ProductForVersion -Version $targetVersion -VersionDir $versionDir -RepoRoot $(if ($repoMode) { $PSScriptRoot } else { $null }) -RepoVersion $repoVersion
 
-# --- 停 broker + 原子切换 ------------------------------------------------------
-$curLink = Join-Path $InstallDir 'current'
-$alreadyCurrent = (Test-Path $curLink) -and ((Get-Item $curLink -ErrorAction SilentlyContinue).Target[0] -eq $versionDir)
+$alreadyCurrent = (Get-CurrentTarget) -eq (Get-NormalizedDir $versionDir)
+$wasRunning = $false
 if (-not $alreadyCurrent) {
-  Stop-Broker
-  Switch-Current $versionDir
+  $wasRunning = Stop-Broker
+  try {
+    Switch-Current $versionDir
+    if (-not (Test-VersionDir $versionDir $targetVersion)) { throw "切换后版本完整性复核未通过" }
+  } catch {
+    if ($previousTarget) {
+      try { Switch-Current $previousTarget } catch { }
+      if ($wasRunning) { try { Ensure-BrokerMatches -ExpectedVersion $installedVersion -WasRunning $true } catch { } }
+    }
+    throw
+  }
   Write-Host "[ok] current → versions\$targetVersion" -ForegroundColor Green
 }
 
-# --- 自检 + 客户端注册（路径未变，幂等补注册） ----------------------------------
+# --- 自检 + broker 版本核对 + 客户端注册（路径未变，幂等补注册） ------------------
 $probeEntry = Join-Path $InstallDir 'current\index.mjs'
 $probeBroker = Join-Path $InstallDir 'current\broker.mjs'
-if (-not (Test-Path $probeEntry) -or -not (Test-Path $probeBroker)) {
+if (-not (Test-Path -LiteralPath $probeEntry) -or -not (Test-Path -LiteralPath $probeBroker)) {
   throw "自检失败：current 下缺少产物。Junction 或资产异常，已中止；安装目录保留待排查。"
 }
+Ensure-BrokerMatches -ExpectedVersion $targetVersion -WasRunning $wasRunning
 
 $script:McpEntryPath = $probeEntry
 $script:McpEntryJson = (@{ command = 'node'; args = @($probeEntry) } | ConvertTo-Json -Depth 5 -Compress)
@@ -188,18 +194,28 @@ if ($NoRegister) {
 } else { $null = Register-AllClients $false }
 
 # --- 清理旧版本 ----------------------------------------------------------------
-$allVersions = Get-ChildItem $versionsDir -Directory | Sort-Object -Descending {
-  $v = $null
-  if ([version]::TryParse(($_.Name -replace '-.+$',''), [ref]$v)) { $v } else { [version]'0.0.0' }
-}
-if ($allVersions.Count -gt $KeepVersions) {
-  $currentTarget = (Get-Item $curLink).Target[0]
-  $allVersions | Select-Object -Skip $KeepVersions | Where-Object { $_.FullName -ne $currentTarget } | ForEach-Object {
-    Remove-Item $_.FullName -Recurse -Force
-    Write-Host "[ok] 已清理旧版本 $($_.Name)" -ForegroundColor Yellow
+try {
+  $allVersions = @(Get-ChildItem $versionsDir -Directory | Where-Object { $_.Name -notlike '.*' } | Sort-Object -Descending {
+    $v = $null
+    if ([version]::TryParse(($_.Name -replace '-.+$',''), [ref]$v)) { $v } else { [version]'0.0.0' }
+  })
+  if ($allVersions.Count -gt $KeepVersions) {
+    $currentTarget = Get-CurrentTarget
+    $allVersions | Select-Object -Skip $KeepVersions | Where-Object { (Get-NormalizedDir $_.FullName) -ne $currentTarget } | ForEach-Object {
+      try {
+        Remove-Item $_.FullName -Recurse -Force -ErrorAction Stop
+        Write-Host "[ok] 已清理旧版本 $($_.Name)" -ForegroundColor Yellow
+      } catch {
+        Write-Host "[..] 旧版本 $($_.Name) 仍被占用，跳过清理" -ForegroundColor DarkGray
+      }
+    }
   }
+} catch {
+  Write-Host "[..] 旧版本清理跳过（不影响升级）" -ForegroundColor DarkGray
 }
 
 Write-Host ""
-Write-Host "Done. 已升级到 v$targetVersion（重启 Claude Code 生效）。" -ForegroundColor Green
+Write-Host "Done. 已切换到 v$targetVersion。" -ForegroundColor Green
+Write-Host "  已打开的 MCP 客户端会话会自动重连新 broker；如需加载新版客户端代码，请重启会话。" -ForegroundColor Yellow
+Write-Host "  若 Figma 插件提示版本不匹配，请在 Figma 里重新打开插件（或重新导入 current\plugin\manifest.json）。" -ForegroundColor Yellow
 Write-Host "回滚：install.ps1 -Action rollback -Version $installedVersion" -ForegroundColor Yellow

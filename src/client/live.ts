@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { connect, type Socket } from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Config } from '../config.js';
 import { encodeFrame, FrameDecoder, type BrokerMsg } from '../broker/protocol.js';
@@ -88,7 +88,11 @@ export class LiveChannel {
                 if (err.code === 'ECONNREFUSED' && !this.triedSpawn) {
                     this.triedSpawn = true;
                     this.spawnBroker();
-                    await this.waitPort(this.config.brokerPort, 15_000);
+                    try {
+                        await this.waitPort(this.config.brokerPort, 15_000);
+                    } catch (waitErr) {
+                        console.error(`[live] 等待 broker 端口就绪失败: ${(waitErr as Error).message}`);
+                    }
                     continue;
                 }
                 this.connectAttempt++;
@@ -123,9 +127,13 @@ export class LiveChannel {
                         this.lastNotifiedToolsJson = '';
                         for (const w of this.connectWaiters) w();
                         this.connectWaiters = [];
-                        console.error(`[live] broker 已连接（bridge=${msg.bridge} channel=${msg.channel ?? '无'}）`);
+                        console.error(`[live] broker 已连接（v${msg.serverVersion} bridge=${msg.bridge} channel=${msg.channel ?? '无'}）`);
                         void this.refreshTools();
                         resolve();
+                    } else if (msg.type === 'invalid') {
+                        // 端口被非本实例占用或 token 不匹配时，不能挂着等 welcome（否则 start() 永久卡死）
+                        reject(new Error('broker 握手被拒绝（token 不匹配或端口被其他服务占用）'));
+                        socket.destroy();
                     } else if (msg.type === 'tools') {
                         this.updateToolDefs(msg.tools);
                     } else if (msg.type === 'result' || msg.type === 'error') {
@@ -162,7 +170,10 @@ export class LiveChannel {
             socket.on('close', () => {
                 if (this.socket === socket) this.socket = null;
                 // 仅已完成握手的连接断开才自愈重连；连接失败走 start() 循环，避免双循环
-                if (!established) return;
+                if (!established) {
+                    reject(new Error('broker 连接在握手完成前断开'));
+                    return;
+                }
                 this.status.broker = 'disconnected';
                 this.triedSpawn = false; // 关键：broker 中途被杀后，重连 ECONNREFUSED 必须能重新拉起，否则本会话永远无法自愈
                 for (const [, p] of this.pending) p.reject(new Error('LIVE_NOT_CONNECTED: broker 连接断开'));
@@ -183,12 +194,23 @@ export class LiveChannel {
     }
 
     private resolveBrokerPath(): string {
+        // 优先按入口脚本路径解析：注册指向 <InstallDir>\current\index.mjs，
+        // 升级切换 Junction 后，旧会话自愈重拉应启动新版本 broker。
+        // 不能只用 import.meta.url（Node 会解析 Junction 真实路径到旧版本目录）。
+        const invoked = process.argv[1];
+        if (invoked) {
+            const viaEntry = join(dirname(resolve(invoked)), 'broker.mjs');
+            if (existsSync(viaEntry)) return viaEntry;
+        }
         const here = dirname(fileURLToPath(import.meta.url));
         // bundle 布局：<dir>/index.mjs + <dir>/broker.mjs
         const bundled = join(here, 'broker.mjs');
         if (existsSync(bundled)) return bundled;
         // tsc 布局：dist/client/live.js → dist/broker/broker.js
-        return join(here, '..', 'broker', 'broker.js');
+        const tsc = join(here, '..', 'broker', 'broker.js');
+        if (existsSync(tsc)) return tsc;
+        // tsx 直跑 src 时回退到已构建的 dist
+        return join(process.cwd(), 'dist', 'broker', 'broker.js');
     }
 
     private spawnBroker(): void {
@@ -199,6 +221,7 @@ export class LiveChannel {
                 windowsHide: true, // Windows 下 detached 默认弹控制台窗口，必须隐藏
                 env: { ...process.env },
             });
+            proc.on('error', (e) => console.error(`[live] broker 子进程启动失败: ${e.message}`));
             proc.unref();
             console.error(`[live] broker 未运行，已按需拉起（pid=${proc.pid}）`);
         } catch (e) {

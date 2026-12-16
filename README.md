@@ -126,8 +126,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\update.ps1 -Action check  
 powershell -NoProfile -ExecutionPolicy Bypass -File .\update.ps1 -Action upgrade  # 升级到最新
 ```
 
-- 升级 = 下载新版本 + 切换 `current`，**不重新注册客户端**；已注册的 MCP 客户端重启会话即生效
-- 下载走**多镜像降级**（直连 → ghfast.top → gh-proxy.com → edgeone.gh-proxy.com → hk.gh-proxy.com → ghproxy.net），每个资产用 GitHub API 返回的 **SHA256 校验**（镜像可能返回旧缓存或错误页）
+- 升级 = 下载到暂存目录并校验完整性（多镜像降级 + **SHA256** + 落位前全量复核）→ **原子切换** `current` → 重启运行中的 broker 并**握手校验 broker 版本**；已连接的会话会自动重连新 broker，重启会话可加载新版客户端代码；失败自动回退原 `current` 与 broker
+- 下载走**多镜像降级**（直连 → ghfast.top → gh-proxy.com → edgeone.gh-proxy.com → hk.gh-proxy.com → ghproxy.net），每个资产用 GitHub API 返回的 **SHA256 校验**（镜像可能返回旧缓存或错误页），下载中断不会留下被误判为可用的半成品目录
 - 运行中也能查：工具 `update_status`（或直接问 AI）；broker 启动时发现新版会在日志里提示
 
 > GitHub 直连不通时，把 `https://raw.githubusercontent.com/...` 换成镜像前缀（`https://ghfast.top/https://raw.githubusercontent.com/...` 等）；改完后脚本内部同样按此顺序降级。
@@ -154,7 +154,7 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 - **Release**（推 `v*` tag）：全门禁通过后 `gh release create` 发布四个资产：`index.mjs`（MCP server 单文件）+ `broker.mjs`（进程编排单文件）+ `code.js`（插件单文件）+ `manifest.json`（插件清单）。发布正文优先取仓库内 `release-notes/v<tag>.md`，无则退化为 `--generate-notes`；同 tag 重发会先删旧 Release 再建
 - 发版流程：改 `package.json` version → 构建（`pnpm run bundle && pnpm run plugin:build`）→ 提交版本号与 release notes → `git tag vX.Y.Z` → push tag
 
-## 配置（.env）
+安装脚本会生成 `<安装目录>\.env`（跨版本保留，程序无论从哪个项目目录启动都会加载它，环境变量优先级更高）。各变量如下：
 
 | 变量 | 默认 | 说明 |
 |---|---|---|

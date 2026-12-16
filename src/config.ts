@@ -1,7 +1,27 @@
-import 'dotenv/config';
+import { config as loadDotenv } from 'dotenv';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// 安装版由客户端从任意项目目录拉起，dotenv/config 默认只读 cwd/.env，导致 <InstallDir>/.env 里的
+// FIGMA_API_KEY 不生效。按「模块所在安装根目录 → 仓库根目录 → cwd」顺序加载，首个命中的键优先。
+const moduleDir = dirname(fileURLToPath(import.meta.url));
+const parentDir = dirname(moduleDir);
+const installRootEnv = basename(parentDir).toLowerCase() === 'versions'
+    ? join(parentDir, '..', '.env')
+    : null;
+loadDotenv({
+    path: [
+        process.env.FIGMA_MCP_ENV_FILE,
+        installRootEnv,
+        join(moduleDir, '.env'),
+        join(moduleDir, '..', '.env'),
+        ...(basename(moduleDir).toLowerCase() === 'bundle' ? [join(moduleDir, '..', '..', '.env')] : []),
+        join(process.cwd(), '.env'),
+    ].filter((p): p is string => Boolean(p) && existsSync(p as string)),
+    quiet: true,
+});
 
 export interface Config {
     /** Figma REST API token；未配置时 REST 通道工具返回结构化错误 */

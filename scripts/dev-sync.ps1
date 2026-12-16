@@ -12,7 +12,7 @@
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-sync.ps1 -InstallDir C:\Users\WH\figma-mcp-server
 #>
 param(
-  [string]$InstallDir = 'C:\Users\WH\figma-mcp-server'
+  [string]$InstallDir = (Join-Path $env:USERPROFILE 'figma-mcp-server')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +43,7 @@ Copy-Item (Join-Path $PSScriptRoot '..\dist\bundle\index.mjs') (Join-Path $targe
 Copy-Item (Join-Path $PSScriptRoot '..\dist\bundle\broker.mjs') (Join-Path $target 'broker.mjs') -Force
 New-Item -ItemType Directory -Force -Path (Join-Path $target 'plugin') | Out-Null
 Copy-Item (Join-Path $PSScriptRoot '..\plugin\code.js') (Join-Path $target 'plugin\code.js') -Force
+Copy-Item (Join-Path $PSScriptRoot '..\plugin\manifest.json') (Join-Path $target 'plugin\manifest.json') -Force
 Write-Host "[ok] 产物已同步 -> $target" -ForegroundColor Green
 
 # --- 3. 杀 broker（按端口找，兼容所有布局） ---

@@ -25,6 +25,7 @@ const APP_VERSION = (globalThis as Record<string, unknown>).__APP_VERSION__ as s
 /** 本文件路径：broker 以 `--fe-child=server|socket` spawn 自身，子进程在 bundle 内路由到对应入口 */
 const selfPath = fileURLToPath(import.meta.url);
 const VERSION = APP_VERSION;
+const UPGRADE_COMMAND = "powershell -NoProfile -ExecutionPolicy Bypass -Command \"iex ((New-Object System.Net.WebClient).DownloadString('https://raw.githubusercontent.com/HW-public/figma-mcp-server/master/update.ps1'))\"";
 
 const LOG_ROTATE_BYTES = 5 * 1024 * 1024;
 
@@ -361,7 +362,7 @@ class Broker {
                         sha256: typeof a.digest === 'string' && a.digest.startsWith('sha256:')
                             ? a.digest.slice(7) : null,
                     })),
-                    upgradeCommand: 'powershell -NoProfile -ExecutionPolicy Bypass -File .\\update.ps1 -Action upgrade',
+                    upgradeCommand: UPGRADE_COMMAND,
                     checkedAt,
                 }, null, 2));
                 log(this.config, `新版本可用: v${latest}（当前 v${VERSION}）→ update.ps1 -Action upgrade`);
@@ -1350,7 +1351,7 @@ class Broker {
                     ...this.updateState,
                     source: 'https://github.com/HW-public/figma-mcp-server/releases',
                     ...(this.updateState.updateAvailable
-                        ? { upgradeCommand: 'powershell -NoProfile -ExecutionPolicy Bypass -File .\\update.ps1 -Action upgrade' }
+                        ? { upgradeCommand: UPGRADE_COMMAND }
                         : {}),
                 };
             } else if (toolName === 'channel_list') {
@@ -1408,7 +1409,12 @@ class Broker {
         if (this.socketRespawnTimer) clearTimeout(this.socketRespawnTimer);
         try { this.mcpClient?.close(); } catch { /* ignore */ }
         this.socketProc?.kill();
-        try { unlinkSync(this.config.brokerPidFile); } catch { /* ignore */ }
+        try {
+            if (existsSync(this.config.brokerPidFile)
+                && readFileSync(this.config.brokerPidFile, 'utf-8').trim() === String(process.pid)) {
+                unlinkSync(this.config.brokerPidFile);
+            }
+        } catch { /* ignore */ }
         process.exit(code);
     }
 }
@@ -1446,7 +1452,7 @@ if (childArg) {
         log(config, `未处理 Promise 拒绝: ${reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)}`);
     });
     broker.start().catch((e) => {
-        console.error(`[broker] 启动失败: ${(e as Error).message}`);
+        log(config, `启动失败: ${(e as Error).message}`);
         process.exit(1);
     });
 }
