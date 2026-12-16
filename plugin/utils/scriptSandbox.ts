@@ -105,17 +105,19 @@ function createReadonlyHostProxy(api: any, state: {
     seen: WeakMap<object, any>;
     wrap: (value: any) => any;
 }) {
-    const proxy: any = new Proxy(api, {
-        get(target: any, prop: string | symbol) {
+    // 注意：Proxy 的 target 必须是可扩展的空对象。Figma 沙箱里的宿主对象是冻结的，
+    // 若直接以它为 target，get 陷阱返回包装函数会违反 Proxy 不变量
+    // （不可配置且不可写的数据属性必须返回原值）而抛 "proxy: inconsistent get"。
+    const proxy: any = new Proxy({}, {
+        get(_target: any, prop: string | symbol) {
             if (typeof prop === "symbol") return undefined;
+            const value = api[prop];
             if (prop === "toJSON") {
-                const fn = target.toJSON;
-                if (typeof fn === "function") {
-                    return (...args: any[]) => state.wrap(fn.apply(target, args));
+                if (typeof value === "function") {
+                    return (...args: any[]) => state.wrap(value.apply(api, args));
                 }
                 return undefined;
             }
-            const value = target[prop];
             if (typeof value === "function") {
                 if (!READONLY_NODE_METHODS.has(prop)) {
                     throw denied(`cannot call method '${prop}' on a Figma object.`);
@@ -127,21 +129,21 @@ function createReadonlyHostProxy(api: any, state: {
                         const wrappedCb = typeof cb === "function"
                             ? (node: any) => cb(state.wrap(node))
                             : cb;
-                        return state.wrap(value.apply(target, [wrappedCb, ...rest]));
+                        return state.wrap(value.apply(api, [wrappedCb, ...rest]));
                     };
                 }
-                return (...args: any[]) => state.wrap(value.apply(target, args));
+                return (...args: any[]) => state.wrap(value.apply(api, args));
             }
             return state.wrap(value);
         },
-        set(_target, prop) {
-            throw denied(`cannot set property '${String(prop)}' on a Figma object.`);
+        set() {
+            throw denied("cannot set property on a Figma object.");
         },
-        defineProperty(_target, prop) {
-            throw denied(`cannot define property '${String(prop)}' on a Figma object.`);
+        defineProperty() {
+            throw denied("cannot define property on a Figma object.");
         },
-        deleteProperty(_target, prop) {
-            throw denied(`cannot delete property '${String(prop)}' on a Figma object.`);
+        deleteProperty() {
+            throw denied("cannot delete property on a Figma object.");
         },
     });
     HOST_PROXY_SOURCE.set(proxy, api);
@@ -211,44 +213,44 @@ export function createReadonlyFigma(figmaApi: any): any {
         return cloned;
     }
 
-    const variablesProxy = new Proxy(figmaApi.variables, {
-        get(target: any, prop: string | symbol) {
+    const variablesProxy = new Proxy({}, {
+        get(_target: any, prop: string | symbol) {
             if (typeof prop === "symbol") return undefined;
-            const value = target[prop];
+            const value = figmaApi.variables[prop];
             if (typeof value === "function") {
                 if (!READONLY_VARIABLES_METHODS.has(prop)) {
                     throw denied(`cannot call figma.variables.${prop}() in read-only mode.`);
                 }
                 return (...args: any[]) => {
-                    const out = value.apply(target, args);
+                    const out = value.apply(figmaApi.variables, args);
                     if (isThenable(out)) return out.then((v: any) => wrapValue(v));
                     return wrapValue(out);
                 };
             }
             return wrapValue(value);
         },
-        set(_target, prop) {
-            throw denied(`cannot set figma.variables.${String(prop)} in read-only mode.`);
+        set() {
+            throw denied("cannot set figma.variables in read-only mode.");
         },
-        defineProperty(_target, prop) {
-            throw denied(`cannot define figma.variables.${String(prop)} in read-only mode.`);
+        defineProperty() {
+            throw denied("cannot define property on figma.variables in read-only mode.");
         },
-        deleteProperty(_target, prop) {
-            throw denied(`cannot delete figma.variables.${String(prop)} in read-only mode.`);
+        deleteProperty() {
+            throw denied("cannot delete property on figma.variables in read-only mode.");
         },
     });
 
-    return new Proxy(figmaApi, {
-        get(target: any, prop: string | symbol) {
+    return new Proxy({}, {
+        get(_target: any, prop: string | symbol) {
             if (typeof prop === "symbol") return undefined;
             if (prop === "variables") return variablesProxy;
-            const value = target[prop];
+            const value = figmaApi[prop];
             if (typeof value === "function") {
                 if (!READONLY_FIGMA_METHODS.has(prop)) {
                     throw denied(`cannot call figma.${prop}() in read-only mode.`);
                 }
                 return (...args: any[]) => {
-                    const out = value.apply(target, args);
+                    const out = value.apply(figmaApi, args);
                     if (isThenable(out)) return out.then((v: any) => wrapValue(v));
                     return wrapValue(out);
                 };
@@ -258,23 +260,18 @@ export function createReadonlyFigma(figmaApi: any): any {
             }
             return wrapValue(value);
         },
-        set(_target, prop) {
-            throw denied(`cannot set figma.${String(prop)} in read-only mode.`);
+        set() {
+            throw denied("cannot set figma in read-only mode.");
         },
-        defineProperty(_target, prop) {
-            throw denied(`cannot define figma.${String(prop)} in read-only mode.`);
+        defineProperty() {
+            throw denied("cannot define property on figma in read-only mode.");
         },
-        deleteProperty(_target, prop) {
-            throw denied(`cannot delete figma.${String(prop)} in read-only mode.`);
+        deleteProperty() {
+            throw denied("cannot delete property on figma in read-only mode.");
         },
     });
 }
 
-/**
- * Executes user-provided code as the body of an async function with a
- * read-only `figma` proxy and a captured `console`. Returns a JSON-safe result
- * within `maxResultBytes`; oversized results are truncated to a string prefix.
- */
 export async function runFigmaScript(
     figmaApi: any,
     code: any,
