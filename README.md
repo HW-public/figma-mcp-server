@@ -21,7 +21,7 @@
                     ▼
 ┌─ broker/（进程编排，全机唯一守护进程） ────────────────────────────────────────┐
 │  端口抢占 → 频道池/会话绑定 → 每频道独立 FIFO 队列（跨频道并行）→ 批处理互斥     │
-│  ├─ 只读缓存（13 工具，TTL 1500ms）     ├─ 更新探测 · update_status            │
+│  ├─ 只读缓存（16 工具，TTL 1500ms）     ├─ 更新探测 · update_status            │
 │  ├─ 本地工具：channel_list / channel_use / update_status · batch_execute      │
 │  ├─ 自愈：桥 2s 重拉 · 子进程 WS 重建 · channel.json 池自动接回                │
 │  └─ spawn 自身 + --fe-child 路由（子进程代码已打进 broker.mjs）                │
