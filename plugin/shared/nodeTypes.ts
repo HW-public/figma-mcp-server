@@ -18,4 +18,6 @@ export interface NodeEntry {
     properties?: Record<string, any>;
     /** 截断边界节点携带的后代计数（区分真叶子与被截断的节点） */
     descendantCount?: number;
+    /** 该节点的子节点因本次遍历节点预算耗尽而被省略 */
+    truncated?: boolean;
 }

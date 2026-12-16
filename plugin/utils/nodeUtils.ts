@@ -143,14 +143,22 @@ export function getContainingPageNode(node: any): any | null {
 }
 
 /**
- * Performs a synchronous recursive walk of node.children to count all descendants.
- * Does not include the node itself.
+ * Performs an iterative walk of node.children to count all descendants.
+ * Does not include the node itself. Iterative so deep trees cannot blow the stack.
  */
 export function countDescendants(node: any): number {
     let count = 0;
-    if (node && 'children' in node && Array.isArray(node.children)) {
-        for (const child of node.children) {
-            count += 1 + countDescendants(child);
+    if (!node || !('children' in node) || !Array.isArray(node.children)) {
+        return 0;
+    }
+    const stack = node.children.slice();
+    while (stack.length > 0) {
+        const current = stack.pop();
+        count++;
+        if (current && 'children' in current && Array.isArray(current.children)) {
+            for (const child of current.children) {
+                stack.push(child);
+            }
         }
     }
     return count;

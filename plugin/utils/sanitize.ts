@@ -8,19 +8,77 @@
  * the mutation succeeded. This deep-replaces Symbols with the string `"mixed"`
  * (and drops functions, another non-cloneable) so every handler response is safe
  * to post. Plain data passes through structurally unchanged.
+ *
+ * Implemented with an explicit stack: deep node trees (node_info on a large
+ * subtree) would otherwise overflow the sandbox call stack.
  */
-export function sanitizeForPostMessage(value: any, seen: WeakSet<object> = new WeakSet()): any {
-    if (typeof value === "symbol") return "mixed";
-    if (typeof value === "function") return undefined;
-    if (value === null || typeof value !== "object") return value;
-    if (seen.has(value)) return undefined; // defensive: break cycles
-    seen.add(value);
-    if (Array.isArray(value)) {
-        return value.map((v) => sanitizeForPostMessage(v, seen));
+type LeafResult = { isLeaf: true; value: any } | { isLeaf: false; value: undefined };
+
+export function sanitizeForPostMessage(value: any): any {
+    const classify = (v: any): LeafResult => {
+        if (typeof v === "symbol") return { isLeaf: true, value: "mixed" };
+        if (typeof v === "function") return { isLeaf: true, value: undefined };
+        if (v === null || typeof v !== "object") return { isLeaf: true, value: v };
+        return { isLeaf: false, value: undefined };
+    };
+
+    const root = classify(value);
+    if (root.isLeaf) return root.value;
+
+    // Only ancestors on the current path count as cycles; shared references
+    // (the same object appearing in several result rows) must be preserved.
+    const ancestors = new WeakSet<object>();
+    const makeContainer = (src: any) => (Array.isArray(src) ? [] : {});
+    const rootOut = makeContainer(value);
+    ancestors.add(value);
+
+    interface Frame {
+        src: any;
+        out: any;
+        isArray: boolean;
+        keys: string[];
+        index: number;
     }
-    const out: Record<string, any> = {};
-    for (const key of Object.keys(value)) {
-        out[key] = sanitizeForPostMessage(value[key], seen);
+
+    const stack: Frame[] = [{
+        src: value,
+        out: rootOut,
+        isArray: Array.isArray(value),
+        keys: Array.isArray(value) ? [] : Object.keys(value),
+        index: 0,
+    }];
+
+    while (stack.length > 0) {
+        const frame = stack[stack.length - 1];
+        const length = frame.isArray ? frame.src.length : frame.keys.length;
+        if (frame.index >= length) {
+            ancestors.delete(frame.src);
+            stack.pop();
+            continue;
+        }
+        const idx = frame.index++;
+        const key: any = frame.isArray ? idx : frame.keys[idx];
+        const childSrc = frame.src[key];
+        const leaf = classify(childSrc);
+        if (leaf.isLeaf) {
+            frame.out[key] = leaf.value;
+            continue;
+        }
+        if (ancestors.has(childSrc)) {
+            frame.out[key] = undefined; // defensive: break true cycles only
+            continue;
+        }
+        ancestors.add(childSrc);
+        const childOut = makeContainer(childSrc);
+        frame.out[key] = childOut;
+        stack.push({
+            src: childSrc,
+            out: childOut,
+            isArray: Array.isArray(childSrc),
+            keys: Array.isArray(childSrc) ? [] : Object.keys(childSrc),
+            index: 0,
+        });
     }
-    return out;
+
+    return rootOut;
 }

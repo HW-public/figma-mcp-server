@@ -15,6 +15,7 @@ export interface NodeEntry {
     type: string;
     path?: PathTuple[]; // Only populated for top-level entries
     descendantCount?: number; // Only for boundary nodes
+    truncated?: boolean; // Set when children were omitted due to the traversal budget
     properties?: Record<string, unknown>;
     children?: NodeEntry[];
 }
@@ -25,6 +26,7 @@ export interface NodeEntry {
 export interface GetNodesInfoResponse {
     nodes: NodeEntry[];
     missingNodeIds?: string[];
+    truncated?: boolean;
 }
 
 /**
@@ -37,6 +39,7 @@ export const NodeEntrySchema: z.ZodType<NodeEntry> = z.lazy(() => z.object({
     type: z.string(),
     path: z.array(z.tuple([z.string(), z.string(), z.string()])).optional(),
     descendantCount: z.number().int().nonnegative().optional(),
+    truncated: z.boolean().optional(),
     properties: z.record(z.string(), z.unknown()).optional(),
     children: z.array(NodeEntrySchema).optional()
 }));
@@ -47,6 +50,7 @@ export const NodeEntrySchema: z.ZodType<NodeEntry> = z.lazy(() => z.object({
  */
 export const GetNodesInfoResponseSchema = z.object({
     nodes: z.array(NodeEntrySchema),
-    missingNodeIds: z.array(z.string()).optional()
+    missingNodeIds: z.array(z.string()).optional(),
+    truncated: z.boolean().optional()
 });
 

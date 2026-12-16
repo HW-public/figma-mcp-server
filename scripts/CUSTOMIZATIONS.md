@@ -73,33 +73,33 @@
 - `src/tools/instance.ts:17` — // figma-mcp-server 定制：统一 propertyName 措辞
 - `src/tools/instance.ts:19` — // figma-mcp-server 定制：补充本地节点 ID/库 key 与 BOOLEAN 字符串形态
 - `src/tools/instance.ts:42` — // figma-mcp-server 定制：实际仅返回 overridesCount
-- `src/tools/node.ts:116` — // figma-mcp-server 定制：描述补 auto-layout 限制
-- `src/tools/node.ts:121` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:123` — // figma-mcp-server 定制：坐标系契约，默认 parent=父级相对
-- `src/tools/node.ts:126` — // figma-mcp-server 定制：坐标系，默认 parent=父级相对（将切换为 canvas 另行通知）
-- `src/tools/node.ts:138` — // figma-mcp-server 定制：HUG/FILL 被打回 FIXED 等降级经 warnings 返回
-- `src/tools/node.ts:140` — // figma-mcp-server 定制：插件侧回显实际生效的 coordinateSpace
-- `src/tools/node.ts:163` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:194` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:201` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:234` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:290` — // figma-mcp-server 定制：nodes 至少 2 个，且必须同父
-- `src/tools/node.ts:298` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:330` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:360` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:391` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:419` — // figma-mcp-server 定制：描述补 NONE 拒绝布局参数、BASELINE 限制、适用节点类型、layoutWrap 限制
-- `src/tools/node.ts:424` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:498` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:509` — // figma-mcp-server 定制：渐变约束补全（clamp、GRADIENT_ 前缀、≥2 stops）
-- `src/tools/node.ts:569` — // figma-mcp-server 定制：渐变填充透传插件 handler
-- `src/tools/node.ts:595` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:606` — // figma-mcp-server 定制：broker 侧省略时默认 1
-- `src/tools/node.ts:645` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:684` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:713` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:744` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
-- `src/tools/node.ts:804` — // figma-mcp-server 定制：存盘模式，省 token
+- `src/tools/node.ts:126` — // figma-mcp-server 定制：描述补 auto-layout 限制
+- `src/tools/node.ts:131` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:133` — // figma-mcp-server 定制：坐标系契约，默认 parent=父级相对
+- `src/tools/node.ts:136` — // figma-mcp-server 定制：坐标系，默认 parent=父级相对（将切换为 canvas 另行通知）
+- `src/tools/node.ts:148` — // figma-mcp-server 定制：HUG/FILL 被打回 FIXED 等降级经 warnings 返回
+- `src/tools/node.ts:150` — // figma-mcp-server 定制：插件侧回显实际生效的 coordinateSpace
+- `src/tools/node.ts:173` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:204` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:211` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:244` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:300` — // figma-mcp-server 定制：nodes 至少 2 个，且必须同父
+- `src/tools/node.ts:308` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:340` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:370` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:401` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:429` — // figma-mcp-server 定制：描述补 NONE 拒绝布局参数、BASELINE 限制、适用节点类型、layoutWrap 限制
+- `src/tools/node.ts:434` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:508` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:519` — // figma-mcp-server 定制：渐变约束补全（clamp、GRADIENT_ 前缀、≥2 stops）
+- `src/tools/node.ts:579` — // figma-mcp-server 定制：渐变填充透传插件 handler
+- `src/tools/node.ts:605` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:616` — // figma-mcp-server 定制：broker 侧省略时默认 1
+- `src/tools/node.ts:655` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:694` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:723` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:754` — // figma-mcp-server 定制：false 时跳过 nodeName 一致性校验（节点改名后脚本仍可用，靠 nodeId 定位）
+- `src/tools/node.ts:814` — // figma-mcp-server 定制：存盘模式，省 token
 - `src/tools/page.ts:11` — // figma-mcp-server 定制：实现无批量上限，描述与实际一致
 - `src/tools/reaction.ts:20` — // figma-mcp-server 定制：transition 文档与媒体/导航 action 防坑描述
 - `src/tools/reaction.ts:38` — // figma-mcp-server 定制：注明 Figma 按 trigger.type 校验字段，非法值执行期才报错
@@ -119,8 +119,8 @@
 - `src/tools/variable.ts:282` — // figma-mcp-server 定制：handler 返回 deleted/deletedCollection，无 message
 - `src/protocol/errorCodes.ts:133` — // figma-mcp-server 定制：CHANNEL_NOT_FOUND 为死码——socket 层拒连已改用 PLUGIN_PEER_UNAVAILABLE，全仓库无产生点，保留定义仅作 ratified 契约存档
 - `src/protocol/version.ts:1` — // figma-mcp-server 定制版（上游 readRootPackageMetadata 已删）：频道握手的 serverVersion 必须和
-- `plugin/code.js:6727` — // figma-mcp-server 定制: 多频道——clientStorage 跨窗口共享，单码会在两个 Figma 窗口撞车；
-- `plugin/code.js:8087` — // figma-mcp-server 定制：create_section 分发
+- `plugin/code.js:6835` — // figma-mcp-server 定制: 多频道——clientStorage 跨窗口共享，单码会在两个 Figma 窗口撞车；
+- `plugin/code.js:8195` — // figma-mcp-server 定制：create_section 分发
 - `plugin/handlers/componentHandlers.ts:341` — // figma-mcp-server 定制：maxDimension 上限保护——防止误传大 scale 导出 4x 巨图写爆磁盘
 - `plugin/handlers/componentHandlers.ts:361` — // figma-mcp-server 定制：按 maxDimension 收敛 scale（raster 格式）
 - `plugin/handlers/nodeCreators.ts:91` — // figma-mcp-server 定制：coordinateSpace=canvas 时把画布绝对坐标换算成父级相对坐标（默认 parent=旧行为，将切换 canvas 默认另行通知）
@@ -149,4 +149,4 @@
 - `plugin/src/main.ts:417` — // figma-mcp-server 定制: 把当前设置写回 clientStorage（best-effort 缓存；
 - `plugin/src/main.ts:438` — /** figma-mcp-server 定制: 解析本文档的频道码（权威=文档内插件数据，跟文件走：
 - `plugin/src/main.ts:586` — // figma-mcp-server 定制：create_section 分发
-- `plugin/utils/nodeUtils.ts:368` — * figma-mcp-server 定制：计算某节点在画布上的绝对原点。
+- `plugin/utils/nodeUtils.ts:376` — * figma-mcp-server 定制：计算某节点在画布上的绝对原点。

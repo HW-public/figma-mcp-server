@@ -326,20 +326,58 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
   }
 
   // plugin/utils/sanitize.ts
-  function sanitizeForPostMessage(value, seen = /* @__PURE__ */ new WeakSet()) {
-    if (typeof value === "symbol") return "mixed";
-    if (typeof value === "function") return void 0;
-    if (value === null || typeof value !== "object") return value;
-    if (seen.has(value)) return void 0;
-    seen.add(value);
-    if (Array.isArray(value)) {
-      return value.map((v) => sanitizeForPostMessage(v, seen));
+  function sanitizeForPostMessage(value) {
+    const classify = (v) => {
+      if (typeof v === "symbol") return { isLeaf: true, value: "mixed" };
+      if (typeof v === "function") return { isLeaf: true, value: void 0 };
+      if (v === null || typeof v !== "object") return { isLeaf: true, value: v };
+      return { isLeaf: false, value: void 0 };
+    };
+    const root = classify(value);
+    if (root.isLeaf) return root.value;
+    const ancestors = /* @__PURE__ */ new WeakSet();
+    const makeContainer = (src) => Array.isArray(src) ? [] : {};
+    const rootOut = makeContainer(value);
+    ancestors.add(value);
+    const stack = [{
+      src: value,
+      out: rootOut,
+      isArray: Array.isArray(value),
+      keys: Array.isArray(value) ? [] : Object.keys(value),
+      index: 0
+    }];
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      const length = frame.isArray ? frame.src.length : frame.keys.length;
+      if (frame.index >= length) {
+        ancestors.delete(frame.src);
+        stack.pop();
+        continue;
+      }
+      const idx = frame.index++;
+      const key = frame.isArray ? idx : frame.keys[idx];
+      const childSrc = frame.src[key];
+      const leaf = classify(childSrc);
+      if (leaf.isLeaf) {
+        frame.out[key] = leaf.value;
+        continue;
+      }
+      if (ancestors.has(childSrc)) {
+        frame.out[key] = void 0;
+        continue;
+      }
+      ancestors.add(childSrc);
+      const childOut = makeContainer(childSrc);
+      frame.out[key] = childOut;
+      stack.push({
+        src: childSrc,
+        out: childOut,
+        isArray: Array.isArray(childSrc),
+        keys: Array.isArray(childSrc) ? [] : Object.keys(childSrc),
+        index: 0
+      });
     }
-    const out = {};
-    for (const key of Object.keys(value)) {
-      out[key] = sanitizeForPostMessage(value[key], seen);
-    }
-    return out;
+    return rootOut;
   }
 
   // plugin/utils/nodeFields.generated.ts
@@ -566,9 +604,17 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
   }
   function countDescendants(node) {
     let count = 0;
-    if (node && "children" in node && Array.isArray(node.children)) {
-      for (const child of node.children) {
-        count += 1 + countDescendants(child);
+    if (!node || !("children" in node) || !Array.isArray(node.children)) {
+      return 0;
+    }
+    const stack = node.children.slice();
+    while (stack.length > 0) {
+      const current = stack.pop();
+      count++;
+      if (current && "children" in current && Array.isArray(current.children)) {
+        for (const child of current.children) {
+          stack.push(child);
+        }
       }
     }
     return count;
@@ -895,6 +941,41 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
   }
 
   // plugin/handlers/nodeReaders.ts
+  var DEFAULT_MAX_NODES = 1e3;
+  var MAX_MAX_NODES = 5e4;
+  var BUDGET_EXHAUSTED = /* @__PURE__ */ Symbol("BUDGET_EXHAUSTED");
+  function createPropertyLookupContext() {
+    return {
+      exportCache: /* @__PURE__ */ new Map(),
+      styleNames: /* @__PURE__ */ new Map(),
+      variableNames: /* @__PURE__ */ new Map(),
+      variableCollections: /* @__PURE__ */ new Map()
+    };
+  }
+  function resolveVariableName(variableId, context) {
+    let pending = context.variableNames.get(variableId);
+    if (!pending) {
+      pending = figma.variables.getVariableByIdAsync(variableId).then((variable) => variable ? variable.name : "Unknown Variable").catch(() => "Unknown Variable");
+      context.variableNames.set(variableId, pending);
+    }
+    return pending;
+  }
+  function resolveStyleName(styleId, context) {
+    let pending = context.styleNames.get(styleId);
+    if (!pending) {
+      pending = figma.getStyleByIdAsync(styleId).then((style) => style ? style.name : "Unknown Style").catch(() => "Unknown Style");
+      context.styleNames.set(styleId, pending);
+    }
+    return pending;
+  }
+  function resolveVariableCollection(collectionId, context) {
+    let pending = context.variableCollections.get(collectionId);
+    if (!pending) {
+      pending = figma.variables.getVariableCollectionByIdAsync(collectionId).catch(() => null);
+      context.variableCollections.set(collectionId, pending);
+    }
+    return pending;
+  }
   async function getPagesInfo(params, pageLoads = createPageLoadCoordinator()) {
     const { pageIds, commandId } = params || {};
     const documentId = figma.root.id;
@@ -984,7 +1065,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
       coverage: pageLoads.coverage()
     };
   }
-  async function getNodesInfoParallel(uniqueIds, properties, filter, maxDepth, concurrencyLimit, commandId, exportCache, stats, pageLoads) {
+  async function getNodesInfoParallel(uniqueIds, properties, filter, maxDepth, concurrencyLimit, commandId, context, stats, pageLoads, budget) {
     const results = new Array(uniqueIds.length);
     let nextIndex = 0;
     let completedCount = 0;
@@ -1020,26 +1101,37 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
               maxDepth,
               properties,
               filter,
-              exportCache,
+              context,
               stats,
-              pageLoads
+              pageLoads,
+              budget
             );
-            let entry = mappedSubtree;
-            if (!entry) {
+            let entry;
+            if (mappedSubtree === BUDGET_EXHAUSTED) {
               entry = {
                 id: node.id,
                 name: node.name,
-                type: node.type
+                type: node.type,
+                truncated: true
               };
-              if (Array.isArray(properties) && properties.length > 0) {
-                const props = await extractProperties(node, properties, exportCache);
-                if (Object.keys(props).length > 0) {
-                  entry.properties = props;
+            } else {
+              entry = mappedSubtree;
+              if (!entry) {
+                entry = {
+                  id: node.id,
+                  name: node.name,
+                  type: node.type
+                };
+                if (Array.isArray(properties) && properties.length > 0) {
+                  const props = await extractProperties(node, properties, context);
+                  if (Object.keys(props).length > 0) {
+                    entry.properties = props;
+                  }
                 }
               }
             }
             entry.path = buildPathArray(node);
-            if (node.type !== "DOCUMENT") {
+            if (node.type !== "DOCUMENT" && entry.descendantCount === void 0) {
               entry.descendantCount = countDescendants(node);
             }
             results[index] = entry;
@@ -1095,7 +1187,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
         nodes.push(res);
       }
     }
-    return { nodes, missingNodeIds, pageFailedNodes };
+    return { nodes, missingNodeIds, pageFailedNodes, truncated: budget.truncated };
   }
   async function getNodesInfo(params, pageLoads = createPageLoadCoordinator()) {
     const {
@@ -1104,6 +1196,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
       filter = {},
       maxDepth,
       concurrencyLimit = 4,
+      maxNodes,
       commandId
     } = params || {};
     try {
@@ -1122,19 +1215,26 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
           `Starting node info retrieval for ${uniqueIds.length} nodes`
         );
       }
-      const exportCache = /* @__PURE__ */ new Map();
+      const context = createPropertyLookupContext();
       const stats = { processed: 0, commandId };
       const limit = Math.max(1, typeof concurrencyLimit === "number" ? concurrencyLimit : 4);
-      const { nodes, missingNodeIds, pageFailedNodes } = await getNodesInfoParallel(
+      const requestedMaxNodes = typeof maxNodes === "number" && Number.isFinite(maxNodes) ? Math.floor(maxNodes) : DEFAULT_MAX_NODES;
+      const budget = {
+        maxNodes: Math.max(1, Math.min(MAX_MAX_NODES, requestedMaxNodes)),
+        visited: 0,
+        truncated: false
+      };
+      const { nodes, missingNodeIds, pageFailedNodes, truncated } = await getNodesInfoParallel(
         uniqueIds,
         properties,
         filter,
         maxDepth,
         limit,
         commandId,
-        exportCache,
+        context,
         stats,
-        pageLoads
+        pageLoads,
+        budget
       );
       if (commandId) {
         await sendProgressUpdate(
@@ -1151,6 +1251,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
         nodes,
         missingNodeIds: missingNodeIds.length > 0 ? missingNodeIds : void 0,
         pageFailedNodes: pageFailedNodes.length > 0 ? pageFailedNodes : void 0,
+        truncated: truncated || void 0,
         coverage: pageLoads.coverage()
       };
     } catch (error) {
@@ -1158,7 +1259,7 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
       throw error;
     }
   }
-  async function mapNodeRecursive(node, depth, maxDepth, requestedProps, filter, exportCache, progressTracker, pageLoads) {
+  async function mapNodeRecursive(node, depth, maxDepth, requestedProps, filter, context, progressTracker, pageLoads, budget) {
     if (node.type === "PAGE") {
       const loaded = await pageLoads.load(node);
       if (!loaded.ok) {
@@ -1186,8 +1287,15 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     const shouldRecurse = maxDepth === void 0 || depth < maxDepth;
     const children = [];
     let hasMatchingDescendant = false;
+    let truncated = false;
     if (hasChildren && shouldRecurse) {
       for (const child of node.children) {
+        if (budget.visited >= budget.maxNodes) {
+          budget.truncated = true;
+          truncated = true;
+          break;
+        }
+        budget.visited++;
         let mappedChild;
         try {
           mappedChild = await mapNodeRecursive(
@@ -1196,9 +1304,10 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
             maxDepth,
             requestedProps,
             filter,
-            exportCache,
+            context,
             progressTracker,
-            pageLoads
+            pageLoads,
+            budget
           );
         } catch (error) {
           if (child.type === "PAGE") {
@@ -1208,6 +1317,10 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
             throw error;
           }
         }
+        if (mappedChild === BUDGET_EXHAUSTED) {
+          truncated = true;
+          break;
+        }
         if (mappedChild) {
           children.push(mappedChild);
           hasMatchingDescendant = true;
@@ -1215,11 +1328,11 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
       }
     }
     if (!matchesFilter && !hasMatchingDescendant) {
-      return null;
+      return truncated ? BUDGET_EXHAUSTED : null;
     }
     let properties;
     if (matchesFilter && requestedProps.length > 0) {
-      properties = await extractProperties(node, requestedProps, exportCache);
+      properties = await extractProperties(node, requestedProps, context);
     }
     const entry = {
       id: node.id,
@@ -1228,6 +1341,9 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     };
     if (children.length > 0) {
       entry.children = children;
+    }
+    if (truncated) {
+      entry.truncated = true;
     }
     if (properties && Object.keys(properties).length > 0) {
       entry.properties = properties;
@@ -1248,45 +1364,44 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     }
     return true;
   }
-  async function resolveVariableAliases(obj) {
+  async function resolveVariableAliases(obj, context) {
     if (obj === null || obj === void 0) {
       return obj;
     }
     if (Array.isArray(obj)) {
-      return Promise.all(obj.map((item) => resolveVariableAliases(item)));
+      const items = await Promise.all(obj.map((item) => resolveVariableAliases(item, context)));
+      return items;
     }
     if (typeof obj === "object") {
       if (obj.type === "VARIABLE_ALIAS" && typeof obj.id === "string") {
-        try {
-          const variable = await figma.variables.getVariableByIdAsync(obj.id);
-          return {
-            id: obj.id,
-            name: variable ? variable.name : "Unknown Variable"
-          };
-        } catch (e) {
-          return { id: obj.id, name: "Unknown Variable" };
-        }
+        return {
+          id: obj.id,
+          name: await resolveVariableName(obj.id, context)
+        };
       }
+      const entries = await Promise.all(
+        Object.entries(obj).map(async ([key, value]) => [key, await resolveVariableAliases(value, context)])
+      );
       const resolved = {};
-      for (const [key, value] of Object.entries(obj)) {
-        resolved[key] = await resolveVariableAliases(value);
+      for (const [key, value] of entries) {
+        resolved[key] = value;
       }
       return resolved;
     }
     return obj;
   }
-  async function extractProperties(node, requestedProps, exportCache) {
+  async function extractProperties(node, requestedProps, context) {
     const props = {};
     const needsExport = requestedProps.some((p) => !SAFE_LIST_PROPERTIES.has(p));
     let exportedData = null;
     if (needsExport) {
-      if (!exportCache.has(node.id)) {
+      if (!context.exportCache.has(node.id)) {
         const promise = node.exportAsync({
           format: "JSON_REST_V1"
         }).then((r) => r.document);
-        exportCache.set(node.id, promise);
+        context.exportCache.set(node.id, promise);
       }
-      exportedData = await exportCache.get(node.id);
+      exportedData = await context.exportCache.get(node.id);
     }
     const STRUCTURAL_KEYS = /* @__PURE__ */ new Set(["id", "name", "type", "children", "path"]);
     for (const key of requestedProps) {
@@ -1319,40 +1434,33 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
       } else if (key.endsWith("StyleId")) {
         const styleId = node[key];
         if (styleId && typeof styleId === "string" && styleId !== "") {
-          try {
-            const style = await figma.getStyleByIdAsync(styleId);
-            props[key] = {
-              id: styleId,
-              name: style ? style.name : "Unknown Style"
-            };
-          } catch (e) {
-            props[key] = { id: styleId, name: "Unknown Style" };
-          }
+          props[key] = { id: styleId, name: await resolveStyleName(styleId, context) };
         } else {
           props[key] = null;
         }
       } else if (key === "boundVariables") {
         const boundVars = node.boundVariables;
         if (boundVars && Object.keys(boundVars).length > 0) {
-          props["boundVariables"] = await resolveVariableAliases(boundVars);
+          props["boundVariables"] = await resolveVariableAliases(boundVars, context);
         } else {
           props["boundVariables"] = {};
         }
       } else if (key === "explicitVariableModes") {
         const modes = node.explicitVariableModes;
         if (modes && Object.keys(modes).length > 0) {
-          const resolvedModes = {};
-          for (const [colId, modeId] of Object.entries(modes)) {
-            try {
-              const col = await figma.variables.getVariableCollectionByIdAsync(colId);
+          const entries = await Promise.all(
+            Object.entries(modes).map(async ([colId, modeId]) => {
+              const col = await resolveVariableCollection(colId, context);
               const m = col ? col.modes.find((mode) => mode.modeId === modeId) : null;
-              resolvedModes[colId] = {
+              return [colId, {
                 id: modeId,
                 name: m ? `${col.name}: ${m.name}` : "Unknown Mode"
-              };
-            } catch (e) {
-              resolvedModes[colId] = { id: modeId, name: "Unknown Mode" };
-            }
+              }];
+            })
+          );
+          const resolvedModes = {};
+          for (const [colId, resolved] of entries) {
+            resolvedModes[colId] = resolved;
           }
           props["explicitVariableModes"] = resolvedModes;
         } else {

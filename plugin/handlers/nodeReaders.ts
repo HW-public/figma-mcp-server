@@ -10,6 +10,64 @@ import { describeError } from '../utils/errors.js';
 import { yieldToEventLoop } from '../utils/helpers.js';
 import { NodeEntry, PathTuple } from '../shared/nodeTypes.js';
 
+const DEFAULT_MAX_NODES = 1000;
+const MAX_MAX_NODES = 50000;
+
+interface TraversalBudget {
+    maxNodes: number;
+    visited: number;
+    truncated: boolean;
+}
+
+interface PropertyLookupContext {
+    exportCache: Map<string, any>;
+    styleNames: Map<string, Promise<string>>;
+    variableNames: Map<string, Promise<string>>;
+    variableCollections: Map<string, Promise<any>>;
+}
+
+const BUDGET_EXHAUSTED = Symbol("BUDGET_EXHAUSTED");
+
+function createPropertyLookupContext(): PropertyLookupContext {
+    return {
+        exportCache: new Map<string, any>(),
+        styleNames: new Map<string, Promise<string>>(),
+        variableNames: new Map<string, Promise<string>>(),
+        variableCollections: new Map<string, Promise<any>>(),
+    };
+}
+
+function resolveVariableName(variableId: string, context: PropertyLookupContext): Promise<string> {
+    let pending = context.variableNames.get(variableId);
+    if (!pending) {
+        pending = figma.variables.getVariableByIdAsync(variableId)
+            .then((variable: any) => (variable ? variable.name : "Unknown Variable"))
+            .catch(() => "Unknown Variable");
+        context.variableNames.set(variableId, pending);
+    }
+    return pending;
+}
+
+function resolveStyleName(styleId: string, context: PropertyLookupContext): Promise<string> {
+    let pending = context.styleNames.get(styleId);
+    if (!pending) {
+        pending = figma.getStyleByIdAsync(styleId)
+            .then((style: any) => (style ? style.name : "Unknown Style"))
+            .catch(() => "Unknown Style");
+        context.styleNames.set(styleId, pending);
+    }
+    return pending;
+}
+
+function resolveVariableCollection(collectionId: string, context: PropertyLookupContext): Promise<any> {
+    let pending = context.variableCollections.get(collectionId);
+    if (!pending) {
+        pending = figma.variables.getVariableCollectionByIdAsync(collectionId).catch(() => null);
+        context.variableCollections.set(collectionId, pending);
+    }
+    return pending;
+}
+
 
 /**
  * Gets information about pages in the document
@@ -144,13 +202,15 @@ async function getNodesInfoParallel(
     maxDepth: number | undefined,
     concurrencyLimit: number,
     commandId: string | undefined,
-    exportCache: Map<string, any>,
+    context: PropertyLookupContext,
     stats: { processed: number; commandId?: string },
     pageLoads: PageLoadCoordinator,
+    budget: TraversalBudget,
 ): Promise<{
     nodes: NodeEntry[];
     missingNodeIds: string[];
     pageFailedNodes: { nodeId: string; pageId: string }[];
+    truncated: boolean;
 }> {
     const results = new Array(uniqueIds.length);
     let nextIndex = 0;
@@ -189,22 +249,33 @@ async function getNodesInfoParallel(
                         maxDepth,
                         properties,
                         filter,
-                        exportCache,
+                        context,
                         stats,
                         pageLoads,
+                        budget,
                     );
 
-                    let entry = mappedSubtree;
-                    if (!entry) {
+                    let entry: NodeEntry | null;
+                    if (mappedSubtree === BUDGET_EXHAUSTED) {
                         entry = {
                             id: node.id,
                             name: node.name,
-                            type: node.type
+                            type: node.type,
+                            truncated: true,
                         };
-                        if (Array.isArray(properties) && properties.length > 0) {
-                            const props = await extractProperties(node, properties, exportCache);
-                            if (Object.keys(props).length > 0) {
-                                entry.properties = props;
+                    } else {
+                        entry = mappedSubtree;
+                        if (!entry) {
+                            entry = {
+                                id: node.id,
+                                name: node.name,
+                                type: node.type
+                            };
+                            if (Array.isArray(properties) && properties.length > 0) {
+                                const props = await extractProperties(node, properties, context);
+                                if (Object.keys(props).length > 0) {
+                                    entry.properties = props;
+                                }
                             }
                         }
                     }
@@ -212,7 +283,7 @@ async function getNodesInfoParallel(
                     // A DOCUMENT root can span pages that failed coverage. Do
                     // not synchronously touch their child trees to manufacture
                     // a count after they were deliberately isolated.
-                    if (node.type !== "DOCUMENT") {
+                    if (node.type !== "DOCUMENT" && entry.descendantCount === undefined) {
                         entry.descendantCount = countDescendants(node);
                     }
                     results[index] = entry;
@@ -277,26 +348,27 @@ async function getNodesInfoParallel(
         }
     }
 
-    return { nodes, missingNodeIds, pageFailedNodes };
+    return { nodes, missingNodeIds, pageFailedNodes, truncated: budget.truncated };
 }
 
 export async function getNodesInfo(
     params: any,
     pageLoads: PageLoadCoordinator = createPageLoadCoordinator(),
 ) {
-    const { 
-        nodeIds = [], 
-        properties = [], 
-        filter = {}, 
-        maxDepth, 
+    const {
+        nodeIds = [],
+        properties = [],
+        filter = {},
+        maxDepth,
         concurrencyLimit = 4,
-        commandId 
+        maxNodes,
+        commandId
     } = params || {};
 
     try {
         // 1. Input deduplication (first-occurrence)
         const seen = new Set<string>();
-        const uniqueIds = (Array.isArray(nodeIds) ? nodeIds : []).filter((id: any) => 
+        const uniqueIds = (Array.isArray(nodeIds) ? nodeIds : []).filter((id: any) =>
             id && typeof id === 'string' && !seen.has(id) && (seen.add(id), true)
         );
 
@@ -312,20 +384,29 @@ export async function getNodesInfo(
             );
         }
 
-        const exportCache = new Map<string, any>();
+        const context = createPropertyLookupContext();
         const stats = { processed: 0, commandId };
         const limit = Math.max(1, typeof concurrencyLimit === 'number' ? concurrencyLimit : 4);
+        const requestedMaxNodes = typeof maxNodes === 'number' && Number.isFinite(maxNodes)
+            ? Math.floor(maxNodes)
+            : DEFAULT_MAX_NODES;
+        const budget: TraversalBudget = {
+            maxNodes: Math.max(1, Math.min(MAX_MAX_NODES, requestedMaxNodes)),
+            visited: 0,
+            truncated: false,
+        };
 
-        const { nodes, missingNodeIds, pageFailedNodes } = await getNodesInfoParallel(
+        const { nodes, missingNodeIds, pageFailedNodes, truncated } = await getNodesInfoParallel(
             uniqueIds,
             properties,
             filter,
             maxDepth,
             limit,
             commandId,
-            exportCache,
+            context,
             stats,
             pageLoads,
+            budget,
         );
 
         // 4. Final completion event
@@ -345,6 +426,7 @@ export async function getNodesInfo(
             nodes,
             missingNodeIds: missingNodeIds.length > 0 ? missingNodeIds : undefined,
             pageFailedNodes: pageFailedNodes.length > 0 ? pageFailedNodes : undefined,
+            truncated: truncated || undefined,
             coverage: pageLoads.coverage(),
         };
 
@@ -367,10 +449,11 @@ async function mapNodeRecursive(
     maxDepth: number | undefined,
     requestedProps: string[],
     filter: Record<string, string[]>,
-    exportCache: Map<string, any>,
+    context: PropertyLookupContext,
     progressTracker: { processed: number; commandId?: string },
     pageLoads: PageLoadCoordinator,
-): Promise<NodeEntry | null> {
+    budget: TraversalBudget,
+): Promise<NodeEntry | null | typeof BUDGET_EXHAUSTED> {
     if (node.type === "PAGE") {
         const loaded = await pageLoads.load(node);
         if (!loaded.ok) {
@@ -405,10 +488,17 @@ async function mapNodeRecursive(
     // 2. Recursive descent
     const children: NodeEntry[] = [];
     let hasMatchingDescendant = false;
+    let truncated = false;
 
     if (hasChildren && shouldRecurse) {
         for (const child of (node as any).children) {
-            let mappedChild: NodeEntry | null;
+            if (budget.visited >= budget.maxNodes) {
+                budget.truncated = true;
+                truncated = true;
+                break;
+            }
+            budget.visited++;
+            let mappedChild: NodeEntry | null | typeof BUDGET_EXHAUSTED;
             try {
                 mappedChild = await mapNodeRecursive(
                     child,
@@ -416,9 +506,10 @@ async function mapNodeRecursive(
                     maxDepth,
                     requestedProps,
                     filter,
-                    exportCache,
+                    context,
                     progressTracker,
                     pageLoads,
+                    budget,
                 );
             } catch (error: any) {
                 if (child.type === "PAGE") {
@@ -427,6 +518,10 @@ async function mapNodeRecursive(
                 } else {
                     throw error;
                 }
+            }
+            if (mappedChild === BUDGET_EXHAUSTED) {
+                truncated = true;
+                break;
             }
             if (mappedChild) {
                 children.push(mappedChild);
@@ -437,13 +532,13 @@ async function mapNodeRecursive(
 
     // 3. Pruning: Skip node if it doesn't match filter AND none of its children match
     if (!matchesFilter && !hasMatchingDescendant) {
-        return null;
+        return truncated ? BUDGET_EXHAUSTED : null;
     }
 
     // 4. Property Extraction (only for nodes matching the filter)
     let properties: Record<string, any> | undefined;
     if (matchesFilter && requestedProps.length > 0) {
-        properties = await extractProperties(node, requestedProps, exportCache);
+        properties = await extractProperties(node, requestedProps, context);
     }
 
     // 5. Construct entry
@@ -455,6 +550,10 @@ async function mapNodeRecursive(
 
     if (children.length > 0) {
         entry.children = children;
+    }
+
+    if (truncated) {
+        entry.truncated = true;
     }
 
     if (properties && Object.keys(properties).length > 0) {
@@ -499,28 +598,27 @@ function checkFilterMatch(node: BaseNode, filter: Record<string, string[]>): boo
 /**
  * Helper to recursively resolve variable aliases to {id, name}
  */
-async function resolveVariableAliases(obj: any): Promise<any> {
+async function resolveVariableAliases(obj: any, context: PropertyLookupContext): Promise<any> {
     if (obj === null || obj === undefined) {
         return obj;
     }
     if (Array.isArray(obj)) {
-        return Promise.all(obj.map(item => resolveVariableAliases(item)));
+        const items = await Promise.all(obj.map(item => resolveVariableAliases(item, context)));
+        return items;
     }
     if (typeof obj === 'object') {
         if (obj.type === 'VARIABLE_ALIAS' && typeof obj.id === 'string') {
-            try {
-                const variable = await figma.variables.getVariableByIdAsync(obj.id);
-                return {
-                    id: obj.id,
-                    name: variable ? variable.name : "Unknown Variable"
-                };
-            } catch (e) {
-                return { id: obj.id, name: "Unknown Variable" };
-            }
+            return {
+                id: obj.id,
+                name: await resolveVariableName(obj.id, context),
+            };
         }
+        const entries = await Promise.all(
+            Object.entries(obj).map(async ([key, value]) => [key, await resolveVariableAliases(value, context)] as const)
+        );
         const resolved: any = {};
-        for (const [key, value] of Object.entries(obj)) {
-            resolved[key] = await resolveVariableAliases(value);
+        for (const [key, value] of entries) {
+            resolved[key] = value;
         }
         return resolved;
     }
@@ -533,20 +631,20 @@ async function resolveVariableAliases(obj: any): Promise<any> {
 async function extractProperties(
     node: BaseNode,
     requestedProps: string[],
-    exportCache: Map<string, any>
+    context: PropertyLookupContext
 ): Promise<Record<string, unknown>> {
     const props: Record<string, unknown> = {};
     const needsExport = requestedProps.some(p => !SAFE_LIST_PROPERTIES.has(p));
 
     let exportedData: any = null;
     if (needsExport) {
-        if (!exportCache.has(node.id)) {
+        if (!context.exportCache.has(node.id)) {
             const promise = (node as any).exportAsync({
                 format: "JSON_REST_V1",
             }).then((r: any) => r.document);
-            exportCache.set(node.id, promise);
+            context.exportCache.set(node.id, promise);
         }
-        exportedData = await exportCache.get(node.id);
+        exportedData = await context.exportCache.get(node.id);
     }
 
     // Spec §Per-node entry, with `properties`: these keys are silently excluded
@@ -590,15 +688,7 @@ async function extractProperties(
         else if (key.endsWith("StyleId")) {
             const styleId = (node as any)[key];
             if (styleId && typeof styleId === 'string' && styleId !== "") {
-                try {
-                    const style = await figma.getStyleByIdAsync(styleId);
-                    props[key] = {
-                        id: styleId,
-                        name: style ? style.name : "Unknown Style"
-                    };
-                } catch (e) {
-                    props[key] = { id: styleId, name: "Unknown Style" };
-                }
+                props[key] = { id: styleId, name: await resolveStyleName(styleId, context) };
             } else {
                 props[key] = null;
             }
@@ -608,25 +698,26 @@ async function extractProperties(
         else if (key === "boundVariables") {
             const boundVars = (node as any).boundVariables;
             if (boundVars && Object.keys(boundVars).length > 0) {
-                props["boundVariables"] = await resolveVariableAliases(boundVars);
+                props["boundVariables"] = await resolveVariableAliases(boundVars, context);
             } else {
                 props["boundVariables"] = {};
             }
         } else if (key === "explicitVariableModes") {
             const modes = (node as any).explicitVariableModes;
             if (modes && Object.keys(modes).length > 0) {
-                const resolvedModes: any = {};
-                for (const [colId, modeId] of Object.entries(modes)) {
-                    try {
-                        const col = await figma.variables.getVariableCollectionByIdAsync(colId);
+                const entries = await Promise.all(
+                    Object.entries(modes).map(async ([colId, modeId]) => {
+                        const col = await resolveVariableCollection(colId, context);
                         const m = col ? col.modes.find((mode: any) => mode.modeId === modeId) : null;
-                        resolvedModes[colId] = {
+                        return [colId, {
                             id: modeId,
                             name: m ? `${col!.name}: ${m.name}` : "Unknown Mode"
-                        };
-                    } catch (e) {
-                        resolvedModes[colId] = { id: modeId, name: "Unknown Mode" };
-                    }
+                        }] as const;
+                    })
+                );
+                const resolvedModes: any = {};
+                for (const [colId, resolved] of entries) {
+                    resolvedModes[colId] = resolved;
                 }
                 props["explicitVariableModes"] = resolvedModes;
             } else {

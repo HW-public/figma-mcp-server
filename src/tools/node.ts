@@ -47,6 +47,7 @@ const nodeInfoEntry = z.object({
     children: z.array(z.any()).optional().describe("Recursive child entries (same shape) when the subtree is traversed"),
     path: z.array(z.array(z.string())).optional().describe("Ancestor path as [type, id, name] tuples"),
     descendantCount: z.number().optional().describe("Total descendant count"),
+    truncated: z.boolean().optional().describe("True when this node's children were omitted because the traversal node budget (`maxNodes`) was exhausted"),
 }).catchall(z.any());
 
 export function registerNodeTools(server: McpServer) {
@@ -55,7 +56,7 @@ export function registerNodeTools(server: McpServer) {
         "node_info",
         {
             title: "Get Node Info",
-            description: "Read one or more nodes — recursive subtree traversal with `properties` selection, `filter`, and `maxDepth`. Returns only the requested properties (incl. resolved `boundVariables`/`explicitVariableModes`) under each node's `properties` key. A node whose containing page could not be read is listed in `pageFailedNodes` with that page's ID, and the page's structured reason is in `coverage.pageErrors` — other pages still return normally. The workhorse read; start here before any write.",
+            description: "Read one or more nodes — recursive subtree traversal with `properties` selection, `filter`, `maxDepth`, and a `maxNodes` traversal budget. Returns only the requested properties (incl. resolved `boundVariables`/`explicitVariableModes`) under each node's `properties` key. If the subtree exceeds `maxNodes`, returned nodes carry `truncated: true` and the response sets `truncated: true`; narrow the selection or raise `maxNodes` to continue. A node whose containing page could not be read is listed in `pageFailedNodes` with that page's ID, and the page's structured reason is in `coverage.pageErrors` — other pages still return normally. The workhorse read; start here before any write.",
             inputSchema: z.object({
                 nodeIds: z
                     .array(z.string())
@@ -81,14 +82,22 @@ export function registerNodeTools(server: McpServer) {
                     .min(1)
                     .optional()
                     .describe("Concurrency limit for parallel subtree walk (default: 4)"),
+                maxNodes: z
+                    .number()
+                    .int()
+                    .min(1)
+                    .max(50000)
+                    .optional()
+                    .describe("Maximum number of descendant nodes to traverse before truncating (default: 1000). Raise only when a large subtree is genuinely needed; prefer narrower nodeIds/maxDepth."),
             }),
             outputSchema: looseOutput({
-                nodes: z.array(nodeInfoEntry).describe("Node entries (id/name/type + optional properties/children/path/descendantCount)"),
+                nodes: z.array(nodeInfoEntry).describe("Node entries (id/name/type + optional properties/children/path/descendantCount/truncated)"),
                 missingNodeIds: z.array(z.string()).optional().describe("Requested IDs that weren't found"),
                 pageFailedNodes: z.array(z.object({
                     nodeId: z.string().describe("Requested node ID that could not be read"),
                     pageId: z.string().describe("Its containing page — match this against `coverage.pageErrors` for the reason and the recovery"),
                 })).optional().describe("Requested nodes that exist but could not be read because their containing page failed; omitted when none"),
+                truncated: z.boolean().optional().describe("True when traversal stopped at `maxNodes`; re-run with narrower nodeIds/maxDepth or a larger `maxNodes`"),
                 coverage: pageCoverage,
             }),
             annotations: {
@@ -96,13 +105,14 @@ export function registerNodeTools(server: McpServer) {
                 openWorldHint: true
             }
         },
-        async ({ nodeIds, properties, filter, maxDepth, concurrencyLimit }: any) => {
+        async ({ nodeIds, properties, filter, maxDepth, concurrencyLimit, maxNodes }: any) => {
             const result = await sendCommandToFigma("node_info", {
                 nodeIds,
                 properties,
                 filter,
                 maxDepth,
-                concurrencyLimit: concurrencyLimit ?? 4
+                concurrencyLimit: concurrencyLimit ?? 4,
+                maxNodes
             });
             return toolResult(result);
         }
