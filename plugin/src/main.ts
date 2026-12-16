@@ -7,7 +7,7 @@
 import { generateCommandId, sendProgressUpdate } from '../utils/progressUtils.js';
 import { resolveYieldPong } from '../utils/helpers.js';
 import { sanitizeForPostMessage } from '../utils/sanitize.js';
-import { findInstanceAncestor, assertNotLocked, assertNotInstanceInterior, assertNotInstanceParent } from '../utils/nodeUtils.js';
+import { findInstanceAncestor, findLockedAncestor, assertNotLocked, assertNotInstanceInterior, assertNotInstanceParent } from '../utils/nodeUtils.js';
 import { ERRORS, REFUSALS, formatScopeError as formatScopeErrorForRoot, getStructuredError, notifyBestEffort } from '../utils/errors.js';
 
 // Import handlers
@@ -37,7 +37,7 @@ import {
 } from '../handlers/componentHandlers.js';
 
 import { getReactions, updateReactions } from '../handlers/prototypingHandlers.js';
-import { setMultipleTextContents, setTextStyle } from '../handlers/textHandlers.js';
+import { setMultipleTextContents, setTextStyle, textReplace } from '../handlers/textHandlers.js';
 import { getAnnotations, setMultipleAnnotations } from '../handlers/annotationHandlers.js';
 import { getVariables, setBoundVariable, handleVariableRequest, deleteVariables } from '../handlers/variableHandlers.js';
 import { createStyle, applyStyle, deleteStyle } from '../handlers/styleHandlers.js';
@@ -45,6 +45,10 @@ import { createNodeFromSvg } from '../handlers/vectorHandlers.js';
 import { getConnectPayload } from '../handlers/connectHandlers.js';
 import { getVariableDefs, getScreenshot, getMetadata } from '../handlers/officialCompatHandlers.js';
 import { findNodes } from '../handlers/findNodesHandler.js';
+// figma-mcp-server 定制：节点可见性/锁定、实例管理、全局文本替换、视口控制 handler
+import { setNodeVisibility } from '../handlers/nodeStateHandlers.js';
+import { manageInstance } from '../handlers/instanceManageHandlers.js';
+import { getViewport, setViewport } from '../handlers/viewportHandlers.js';
 import { parseNodeIdFromUrl } from '../utils/scopeLink.js';
 
 
@@ -637,6 +641,13 @@ async function handleCommand(command: any, params: any) {
             }
             return await setMultipleTextContents(params);
 
+        // figma-mcp-server 定制：text_replace 全局查找替换（scope/lock 由 handler 逐节点判定并产出 skipped 行）
+        case "text_replace":
+            return await textReplace(Object.assign({}, params, {
+                scopeRootId: state.scopeRootId || undefined,
+                allowEdit: !!state.allowEditNode,
+            }));
+
         case "text_set_style":
             await validateSingleNodeWrite(params, { checkLocked: true });
             return await setTextStyle(params);
@@ -787,6 +798,48 @@ async function handleCommand(command: any, params: any) {
             await validateSingleNodeWrite(params, { checkLocked: true });
             return await setComponentInstanceProperty(params);
 
+        // figma-mcp-server 定制：instance_manage（detach/reset_overrides/remove_overrides/swap_component）
+        case "instance_manage":
+            // detach 会替换节点 id，禁止对 scope root 执行，否则编辑范围立即失效
+            await validateSingleNodeWrite(params, { checkLocked: true, checkScopeRoot: params.action === "detach" });
+            return await manageInstance(params);
+
+        // figma-mcp-server 定制：node_set_visibility 批量设置 visible/locked
+        case "node_set_visibility": {
+            if (!state.allowEditNode) throw new Error(ERRORS.READ_ONLY_MODE);
+            if (!params || !Array.isArray(params.nodes)) throw new Error("Missing or Invalid nodes parameter");
+            if (!state.scopeRootId) throw new Error(formatScopeError(ERRORS.OUTSIDE_SCOPE));
+            const visScopeRoot = await figma.getNodeByIdAsync(state.scopeRootId);
+            if (!visScopeRoot) {
+                throw new Error(`${ERRORS.SCOPE_DELETED} (Missing Scope Node ID: ${state.scopeRootId})`);
+            }
+            assertNoDuplicateTargets(params.nodes);
+            const strictVis = params.strictNames !== false;
+            for (const item of params.nodes) {
+                const node = await figma.getNodeByIdAsync(item ? item.nodeId : null);
+                if (!node) {
+                    throw new Error(`Node ${item && item.nodeId} not found`);
+                }
+                if (!checkScopeAccessRef(node, visScopeRoot)) {
+                    throw new Error(formatScopeError(ERRORS.OUTSIDE_SCOPE));
+                }
+                if (strictVis && node.name !== item.nodeName) {
+                    throw new Error(ERRORS.NAME_MISMATCH);
+                }
+                // 解锁（locked:false）允许操作已锁定节点自身；锁定祖先仍拒绝，其余写操作沿用锁定护栏
+                const lockedAncestor = node.parent ? findLockedAncestor(node.parent) : null;
+                if (lockedAncestor) {
+                    throw new Error(`Operation Denied: Node '${node.name}' (or one of its ancestors, '${lockedAncestor.name}') is locked. Unlock the layer in Figma, or ask the user to unlock it, before editing.`);
+                }
+                const unlockSelf = item && item.locked === false;
+                const idempotentRelock = item && item.locked === true && item.visible === undefined && (node as any).locked === true;
+                if (!unlockSelf && !idempotentRelock) {
+                    assertNotLocked(node);
+                }
+            }
+            return await setNodeVisibility(params);
+        }
+
         case "component_manage_property":
             await validateSingleNodeWrite(params, { checkLocked: true, checkRemoteAsset: true });
             return await manageComponentProperty(params);
@@ -864,6 +917,11 @@ async function handleCommand(command: any, params: any) {
 
         case "view_navigate":
             return await viewNavigate(params);
+        // figma-mcp-server 定制：视口读写
+        case "viewport_get":
+            return await getViewport(params);
+        case "viewport_set":
+            return await setViewport(params);
         case "variable_list":
             return await getVariables(params);
 

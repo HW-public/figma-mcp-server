@@ -164,6 +164,12 @@ export type FigmaCommand =
     | "node_flatten"
     | "node_insert_child"
     | "node_set_auto_layout"
+    // figma-mcp-server 定制：节点可见性/锁定、实例管理、全局文本替换、视口控制
+    | "node_set_visibility"
+    | "instance_manage"
+    | "text_replace"
+    | "viewport_get"
+    | "viewport_set"
     | "node_set_fill"
     | "node_set_stroke"
     | "node_set_corner_radius"

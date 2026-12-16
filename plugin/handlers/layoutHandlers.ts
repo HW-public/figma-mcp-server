@@ -19,6 +19,13 @@
  * @param {string} [params.layoutSizingVertical] - Vertical sizing (FIXED, HUG, FILL)
  * @param {number} [params.itemSpacing] - Space between children
  * @param {number} [params.counterAxisSpacing] - Space between wrapped rows/columns
+ * @param {number|null} [params.minWidth] - Minimum width constraint (auto-layout frame or direct auto-layout child; null clears)
+ * @param {number|null} [params.minHeight] - Minimum height constraint (auto-layout frame or direct auto-layout child; null clears)
+ * @param {number|null} [params.maxWidth] - Maximum width constraint (auto-layout frame or direct auto-layout child; null clears)
+ * @param {number|null} [params.maxHeight] - Maximum height constraint (auto-layout frame or direct auto-layout child; null clears)
+ * @param {string} [params.layoutAlign] - Counter-axis alignment in parent (MIN, CENTER, MAX, STRETCH, INHERIT); direct auto-layout children only
+ * @param {number} [params.layoutGrow] - Primary-axis grow (0 or 1); direct auto-layout children only
+ * @param {string} [params.layoutPositioning] - Positioning in parent (AUTO, ABSOLUTE); direct auto-layout children only
  * @returns {Promise<Object>} Result with node info and applied settings
  */
 export async function setAutoLayout(params: any) {
@@ -35,23 +42,49 @@ export async function setAutoLayout(params: any) {
         layoutSizingHorizontal,
         layoutSizingVertical,
         itemSpacing,
-        counterAxisSpacing
+        counterAxisSpacing,
+        // figma-mcp-server 定制：自动布局扩展——min/max 尺寸约束 + 子项布局约束参数
+        minWidth,
+        minHeight,
+        maxWidth,
+        maxHeight,
+        layoutAlign,
+        layoutGrow,
+        layoutPositioning
     } = params || {};
 
     // Get the target node
-    const node = await figma.getNodeByIdAsync(nodeId);
+    // figma-mcp-server 定制：放宽节点类型校验以支持非 Frame 的 AL 直系子节点，故按 any 访问
+    const node: any = await figma.getNodeByIdAsync(nodeId);
     if (!node) {
         throw new Error(`Node with ID ${nodeId} not found`);
     }
 
+    // 判断是否为直系 Auto-Layout 子节点（父节点具有 layoutMode 且不为 NONE）
+    // figma-mcp-server 定制：子项布局约束依赖父级 Auto-Layout 判断
+    const parentNode = node.parent;
+    const isDirectAutoLayoutChild = !!parentNode && "layoutMode" in parentNode && (parentNode as any).layoutMode !== "NONE";
+
+    // figma-mcp-server 定制：非 Frame 类节点仅在“仅传入子项专属参数且为 Auto-Layout 直系子节点”时放行
+    const existingLayoutParams = [
+        layoutMode, layoutWrap, paddingTop, paddingRight, paddingBottom, paddingLeft,
+        primaryAxisAlignItems, counterAxisAlignItems, layoutSizingHorizontal, layoutSizingVertical,
+        itemSpacing, counterAxisSpacing
+    ];
+    const hasExistingLayoutParam = existingLayoutParams.some((p) => p !== undefined);
+    const childOnlyParams = [minWidth, minHeight, maxWidth, maxHeight, layoutAlign, layoutGrow, layoutPositioning];
+    const hasChildOnlyParam = childOnlyParams.some((p) => p !== undefined);
+
     // Check if node is a frame or component that supports auto-layout
-    if (
-        node.type !== "FRAME" &&
-        node.type !== "COMPONENT" &&
-        node.type !== "COMPONENT_SET" &&
-        node.type !== "INSTANCE"
-    ) {
-        throw new Error(`Node type ${node.type} does not support auto-layout properties`);
+    const isFrameType =
+        node.type === "FRAME" ||
+        node.type === "COMPONENT" ||
+        node.type === "COMPONENT_SET" ||
+        node.type === "INSTANCE";
+    if (!isFrameType) {
+        if (!(hasChildOnlyParam && !hasExistingLayoutParam && isDirectAutoLayoutChild)) {
+            throw new Error(`Node type ${node.type} does not support auto-layout properties`);
+        }
     }
 
     // 1. Set Layout Mode & Wrap
@@ -153,12 +186,94 @@ export async function setAutoLayout(params: any) {
         }
     }
 
+    // 6. Min/Max Size Constraints & Child Layout Constraints
+    // figma-mcp-server 定制：min/max 尺寸约束与子项布局约束校验及应用
+    const isAutoLayoutFrame = (node as any).layoutMode !== "NONE" && "layoutMode" in node;
+    const hasMinMaxParam =
+        minWidth !== undefined ||
+        minHeight !== undefined ||
+        maxWidth !== undefined ||
+        maxHeight !== undefined;
+    const hasChildLayoutParam =
+        layoutAlign !== undefined ||
+        layoutGrow !== undefined ||
+        layoutPositioning !== undefined;
+
+    if (hasMinMaxParam && !isAutoLayoutFrame && !isDirectAutoLayoutChild) {
+        throw new Error(
+            `Operation Denied: minWidth/minHeight/maxWidth/maxHeight can only be applied to auto-layout frames or direct children of auto-layout frames. Node '${node.name}' (${node.type}) is neither.`
+        );
+    }
+
+    if (hasChildLayoutParam && !isDirectAutoLayoutChild) {
+        const parentName = parentNode ? parentNode.name : "(none)";
+        throw new Error(
+            `Operation Denied: layoutAlign/layoutGrow/layoutPositioning require the parent to be an Auto-Layout frame (layoutMode HORIZONTAL or VERTICAL). Parent '${parentName}' of node '${node.name}' is not an auto-layout frame.`
+        );
+    }
+
+    // 校验枚举值
+    if (layoutAlign !== undefined && ["MIN", "CENTER", "MAX", "STRETCH", "INHERIT"].indexOf(layoutAlign) === -1) {
+        throw new Error("Invalid layoutAlign value");
+    }
+    if (layoutPositioning !== undefined && ["AUTO", "ABSOLUTE"].indexOf(layoutPositioning) === -1) {
+        throw new Error("Invalid layoutPositioning value");
+    }
+    if (layoutGrow !== undefined && layoutGrow !== 0 && layoutGrow !== 1) {
+        throw new Error("Invalid layoutGrow value");
+    }
+
+    // 校验 min/max 正数及一致性（结合节点现有值）
+    const minMaxFields: Array<{ param: any; prop: string }> = [
+        { param: minWidth, prop: "minWidth" },
+        { param: minHeight, prop: "minHeight" },
+        { param: maxWidth, prop: "maxWidth" },
+        { param: maxHeight, prop: "maxHeight" }
+    ];
+    minMaxFields.forEach((field) => {
+        if (field.param === undefined) return;
+        if (field.param !== null) {
+            if (typeof field.param !== "number" || field.param <= 0 || isNaN(field.param)) {
+                throw new Error(`${field.prop} must be a positive number or null`);
+            }
+        }
+    });
+
+    const effectiveMinWidth = minWidth !== undefined ? minWidth : ((node as any).minWidth !== undefined ? (node as any).minWidth : null);
+    const effectiveMaxWidth = maxWidth !== undefined ? maxWidth : ((node as any).maxWidth !== undefined ? (node as any).maxWidth : null);
+    const effectiveMinHeight = minHeight !== undefined ? minHeight : ((node as any).minHeight !== undefined ? (node as any).minHeight : null);
+    const effectiveMaxHeight = maxHeight !== undefined ? maxHeight : ((node as any).maxHeight !== undefined ? (node as any).maxHeight : null);
+    if (effectiveMinWidth !== null && effectiveMaxWidth !== null && effectiveMinWidth > effectiveMaxWidth) {
+        throw new Error(`minWidth (${effectiveMinWidth}) cannot exceed maxWidth (${effectiveMaxWidth})`);
+    }
+    if (effectiveMinHeight !== null && effectiveMaxHeight !== null && effectiveMinHeight > effectiveMaxHeight) {
+        throw new Error(`minHeight (${effectiveMinHeight}) cannot exceed maxHeight (${effectiveMaxHeight})`);
+    }
+
+    if (hasMinMaxParam) {
+        if (minWidth !== undefined) (node as any).minWidth = minWidth;
+        if (minHeight !== undefined) (node as any).minHeight = minHeight;
+        if (maxWidth !== undefined) (node as any).maxWidth = maxWidth;
+        if (maxHeight !== undefined) (node as any).maxHeight = maxHeight;
+    }
+    if (layoutAlign !== undefined) (node as any).layoutAlign = layoutAlign;
+    if (layoutGrow !== undefined) (node as any).layoutGrow = layoutGrow;
+    if (layoutPositioning !== undefined) (node as any).layoutPositioning = layoutPositioning;
+
     return {
         id: node.id,
         name: node.name,
         layoutMode: node.layoutMode,
         layoutWrap: node.layoutWrap,
-        // Return other properties? Maybe just name/id/mode is enough. 
+        // figma-mcp-server 定制：返回 min/max 尺寸约束与子项布局约束字段（缺失属性返回 null）
+        minWidth: (node as any).minWidth !== undefined ? (node as any).minWidth : null,
+        minHeight: (node as any).minHeight !== undefined ? (node as any).minHeight : null,
+        maxWidth: (node as any).maxWidth !== undefined ? (node as any).maxWidth : null,
+        maxHeight: (node as any).maxHeight !== undefined ? (node as any).maxHeight : null,
+        layoutAlign: (node as any).layoutAlign !== undefined ? (node as any).layoutAlign : null,
+        layoutGrow: (node as any).layoutGrow !== undefined ? (node as any).layoutGrow : null,
+        layoutPositioning: (node as any).layoutPositioning !== undefined ? (node as any).layoutPositioning : null,
+        // Return other properties? Maybe just name/id/mode is enough.
         // Let's return what we have in the original implementation sort of.
     };
 }

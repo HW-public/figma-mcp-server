@@ -457,8 +457,8 @@ export function registerNodeTools(server: McpServer) {
         "node_set_auto_layout",
         {
             title: "Set Auto Layout",
-            // figma-mcp-server 定制：描述补 NONE 拒绝布局参数、BASELINE 限制、适用节点类型、layoutWrap 限制
-            description: "Configure a frame's auto-layout (mode, padding, spacing, alignment, sizing) in one unified setter. Also accepts COMPONENT/COMPONENT_SET/INSTANCE targets. Frames with layoutMode NONE reject padding/alignment/spacing params with Operation Denied; `layoutWrap` is ignored when layoutMode is NONE. BASELINE counter-axis alignment is only valid for HORIZONTAL. Top-level `strictNames: false` skips the nodeName consistency check — scripts keep working after a node is renamed (nodes are located by nodeId).",
+            // figma-mcp-server 定制：描述补 NONE 拒绝布局参数、BASELINE 限制、适用节点类型、layoutWrap 限制、min/max 与子项布局约束
+            description: "Configure a frame's auto-layout (mode, padding, spacing, alignment, sizing) in one unified setter. Also accepts COMPONENT/COMPONENT_SET/INSTANCE targets. Frames with layoutMode NONE reject padding/alignment/spacing params with Operation Denied; `layoutWrap` is ignored when layoutMode is NONE. BASELINE counter-axis alignment is only valid for HORIZONTAL. minWidth/minHeight/maxWidth/maxHeight apply to auto-layout frames or direct children of auto-layout frames (`null` clears; positive numbers only; min must not exceed max). layoutAlign/layoutGrow/layoutPositioning apply only to direct children of auto-layout frames. Top-level `strictNames: false` skips the nodeName consistency check — scripts keep working after a node is renamed (nodes are located by nodeId).",
             inputSchema: z.object({
                 nodeId: z.string().describe("The ID of the frame to modify"),
                 nodeName: z.string().describe("The node's current exact name, passed back verbatim from `node_info`."),
@@ -512,9 +512,26 @@ export function registerNodeTools(server: McpServer) {
                     .describe(
                         "Distance between wrapped rows/columns. Only works when layoutWrap is set to WRAP."
                     ),
+                // figma-mcp-server 定制：自动布局 min/max 尺寸约束（AL 框架或 AL 直系子节点；null 清除）
+                minWidth: z.number().positive().nullable().optional().describe("Minimum width constraint. Applies only to auto-layout frames or direct children of auto-layout frames. Positive number sets it; null removes it."),
+                minHeight: z.number().positive().nullable().optional().describe("Minimum height constraint. Applies only to auto-layout frames or direct children of auto-layout frames. Positive number sets it; null removes it."),
+                maxWidth: z.number().positive().nullable().optional().describe("Maximum width constraint. Applies only to auto-layout frames or direct children of auto-layout frames. Positive number sets it; null removes it. Must be >= minWidth."),
+                maxHeight: z.number().positive().nullable().optional().describe("Maximum height constraint. Applies only to auto-layout frames or direct children of auto-layout frames. Positive number sets it; null removes it. Must be >= minHeight."),
+                // figma-mcp-server 定制：自动布局子项约束（仅 AL 直系子节点）
+                layoutAlign: z.enum(["MIN", "CENTER", "MAX", "STRETCH", "INHERIT"]).optional().describe("Counter-axis alignment of this node within its parent auto-layout frame. Only valid on direct children of auto-layout frames."),
+                layoutGrow: z.union([z.literal(0), z.literal(1)]).optional().describe("Primary-axis grow factor (0 or 1) of this node within its parent auto-layout frame. Only valid on direct children of auto-layout frames."),
+                layoutPositioning: z.enum(["AUTO", "ABSOLUTE"]).optional().describe("Positioning mode of this node within its parent auto-layout frame (AUTO in flow, ABSOLUTE ignores layout). Only valid on direct children of auto-layout frames.")
             }),
             outputSchema: looseOutput({
                 name: z.string().describe("Name of the modified frame"),
+                // figma-mcp-server 定制：outputSchema 补充 min/max 与子项布局约束字段
+                minWidth: z.number().nullable().optional().describe("Minimum width constraint after applying"),
+                minHeight: z.number().nullable().optional().describe("Minimum height constraint after applying"),
+                maxWidth: z.number().nullable().optional().describe("Maximum width constraint after applying"),
+                maxHeight: z.number().nullable().optional().describe("Maximum height constraint after applying"),
+                layoutAlign: z.string().nullable().optional().describe("Counter-axis alignment within parent after applying"),
+                layoutGrow: z.number().nullable().optional().describe("Primary-axis grow factor within parent after applying"),
+                layoutPositioning: z.string().nullable().optional().describe("Positioning mode within parent after applying"),
             }),
             annotations: {
                 idempotentHint: true,

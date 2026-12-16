@@ -4361,14 +4361,44 @@ ${code}
       layoutSizingHorizontal,
       layoutSizingVertical,
       itemSpacing,
-      counterAxisSpacing
+      counterAxisSpacing,
+      // figma-mcp-server 定制：自动布局扩展——min/max 尺寸约束 + 子项布局约束参数
+      minWidth,
+      minHeight,
+      maxWidth,
+      maxHeight,
+      layoutAlign,
+      layoutGrow,
+      layoutPositioning
     } = params || {};
     const node = await figma.getNodeByIdAsync(nodeId);
     if (!node) {
       throw new Error(`Node with ID ${nodeId} not found`);
     }
-    if (node.type !== "FRAME" && node.type !== "COMPONENT" && node.type !== "COMPONENT_SET" && node.type !== "INSTANCE") {
-      throw new Error(`Node type ${node.type} does not support auto-layout properties`);
+    const parentNode = node.parent;
+    const isDirectAutoLayoutChild = !!parentNode && "layoutMode" in parentNode && parentNode.layoutMode !== "NONE";
+    const existingLayoutParams = [
+      layoutMode,
+      layoutWrap,
+      paddingTop,
+      paddingRight,
+      paddingBottom,
+      paddingLeft,
+      primaryAxisAlignItems,
+      counterAxisAlignItems,
+      layoutSizingHorizontal,
+      layoutSizingVertical,
+      itemSpacing,
+      counterAxisSpacing
+    ];
+    const hasExistingLayoutParam = existingLayoutParams.some((p) => p !== void 0);
+    const childOnlyParams = [minWidth, minHeight, maxWidth, maxHeight, layoutAlign, layoutGrow, layoutPositioning];
+    const hasChildOnlyParam = childOnlyParams.some((p) => p !== void 0);
+    const isFrameType = node.type === "FRAME" || node.type === "COMPONENT" || node.type === "COMPONENT_SET" || node.type === "INSTANCE";
+    if (!isFrameType) {
+      if (!(hasChildOnlyParam && !hasExistingLayoutParam && isDirectAutoLayoutChild)) {
+        throw new Error(`Node type ${node.type} does not support auto-layout properties`);
+      }
     }
     if (layoutMode !== void 0) {
       node.layoutMode = layoutMode;
@@ -4447,12 +4477,76 @@ ${code}
         }
       }
     }
+    const isAutoLayoutFrame = node.layoutMode !== "NONE" && "layoutMode" in node;
+    const hasMinMaxParam = minWidth !== void 0 || minHeight !== void 0 || maxWidth !== void 0 || maxHeight !== void 0;
+    const hasChildLayoutParam = layoutAlign !== void 0 || layoutGrow !== void 0 || layoutPositioning !== void 0;
+    if (hasMinMaxParam && !isAutoLayoutFrame && !isDirectAutoLayoutChild) {
+      throw new Error(
+        `Operation Denied: minWidth/minHeight/maxWidth/maxHeight can only be applied to auto-layout frames or direct children of auto-layout frames. Node '${node.name}' (${node.type}) is neither.`
+      );
+    }
+    if (hasChildLayoutParam && !isDirectAutoLayoutChild) {
+      const parentName = parentNode ? parentNode.name : "(none)";
+      throw new Error(
+        `Operation Denied: layoutAlign/layoutGrow/layoutPositioning require the parent to be an Auto-Layout frame (layoutMode HORIZONTAL or VERTICAL). Parent '${parentName}' of node '${node.name}' is not an auto-layout frame.`
+      );
+    }
+    if (layoutAlign !== void 0 && ["MIN", "CENTER", "MAX", "STRETCH", "INHERIT"].indexOf(layoutAlign) === -1) {
+      throw new Error("Invalid layoutAlign value");
+    }
+    if (layoutPositioning !== void 0 && ["AUTO", "ABSOLUTE"].indexOf(layoutPositioning) === -1) {
+      throw new Error("Invalid layoutPositioning value");
+    }
+    if (layoutGrow !== void 0 && layoutGrow !== 0 && layoutGrow !== 1) {
+      throw new Error("Invalid layoutGrow value");
+    }
+    const minMaxFields = [
+      { param: minWidth, prop: "minWidth" },
+      { param: minHeight, prop: "minHeight" },
+      { param: maxWidth, prop: "maxWidth" },
+      { param: maxHeight, prop: "maxHeight" }
+    ];
+    minMaxFields.forEach((field) => {
+      if (field.param === void 0) return;
+      if (field.param !== null) {
+        if (typeof field.param !== "number" || field.param <= 0 || isNaN(field.param)) {
+          throw new Error(`${field.prop} must be a positive number or null`);
+        }
+      }
+    });
+    const effectiveMinWidth = minWidth !== void 0 ? minWidth : node.minWidth !== void 0 ? node.minWidth : null;
+    const effectiveMaxWidth = maxWidth !== void 0 ? maxWidth : node.maxWidth !== void 0 ? node.maxWidth : null;
+    const effectiveMinHeight = minHeight !== void 0 ? minHeight : node.minHeight !== void 0 ? node.minHeight : null;
+    const effectiveMaxHeight = maxHeight !== void 0 ? maxHeight : node.maxHeight !== void 0 ? node.maxHeight : null;
+    if (effectiveMinWidth !== null && effectiveMaxWidth !== null && effectiveMinWidth > effectiveMaxWidth) {
+      throw new Error(`minWidth (${effectiveMinWidth}) cannot exceed maxWidth (${effectiveMaxWidth})`);
+    }
+    if (effectiveMinHeight !== null && effectiveMaxHeight !== null && effectiveMinHeight > effectiveMaxHeight) {
+      throw new Error(`minHeight (${effectiveMinHeight}) cannot exceed maxHeight (${effectiveMaxHeight})`);
+    }
+    if (hasMinMaxParam) {
+      if (minWidth !== void 0) node.minWidth = minWidth;
+      if (minHeight !== void 0) node.minHeight = minHeight;
+      if (maxWidth !== void 0) node.maxWidth = maxWidth;
+      if (maxHeight !== void 0) node.maxHeight = maxHeight;
+    }
+    if (layoutAlign !== void 0) node.layoutAlign = layoutAlign;
+    if (layoutGrow !== void 0) node.layoutGrow = layoutGrow;
+    if (layoutPositioning !== void 0) node.layoutPositioning = layoutPositioning;
     return {
       id: node.id,
       name: node.name,
       layoutMode: node.layoutMode,
-      layoutWrap: node.layoutWrap
-      // Return other properties? Maybe just name/id/mode is enough. 
+      layoutWrap: node.layoutWrap,
+      // figma-mcp-server 定制：返回 min/max 尺寸约束与子项布局约束字段（缺失属性返回 null）
+      minWidth: node.minWidth !== void 0 ? node.minWidth : null,
+      minHeight: node.minHeight !== void 0 ? node.minHeight : null,
+      maxWidth: node.maxWidth !== void 0 ? node.maxWidth : null,
+      maxHeight: node.maxHeight !== void 0 ? node.maxHeight : null,
+      layoutAlign: node.layoutAlign !== void 0 ? node.layoutAlign : null,
+      layoutGrow: node.layoutGrow !== void 0 ? node.layoutGrow : null,
+      layoutPositioning: node.layoutPositioning !== void 0 ? node.layoutPositioning : null
+      // Return other properties? Maybe just name/id/mode is enough.
       // Let's return what we have in the original implementation sort of.
     };
   }
@@ -6446,6 +6540,272 @@ ${code}
       fontName: node.fontName !== figma.mixed ? node.fontName : "Mixed",
       fontSize: node.fontSize !== figma.mixed ? node.fontSize : "Mixed"
     };
+  }
+  var TEXT_REPLACE_DEFAULT_MAX_NODES = 5e3;
+  var TEXT_REPLACE_MAX_NODES = 5e4;
+  var TEXT_REPLACE_YIELD_EVERY = 100;
+  function readChildNodes(node) {
+    try {
+      if ("children" in node && Array.isArray(node.children)) return node.children;
+    } catch (e) {
+    }
+    return [];
+  }
+  function applyLiteralReplacement(before, find, replace, caseSensitive, all) {
+    if (find.length === 0) return { after: before, count: 0 };
+    const haystack = caseSensitive ? before : before.toLowerCase();
+    const needle = caseSensitive ? find : find.toLowerCase();
+    let result = "";
+    let cursor = 0;
+    let count = 0;
+    while (true) {
+      const idx = haystack.indexOf(needle, cursor);
+      if (idx === -1) break;
+      result += before.slice(cursor, idx) + replace;
+      cursor = idx + needle.length;
+      count++;
+      if (!all) break;
+    }
+    if (count === 0) return { after: before, count: 0 };
+    result += before.slice(cursor);
+    return { after: result, count };
+  }
+  function applyRegexReplacement(before, compiled, replace, all) {
+    const flags = all ? compiled.flags : compiled.flags.replace("g", "");
+    const re = new RegExp(compiled.source, flags);
+    let count = 0;
+    const after = before.replace(re, () => {
+      count++;
+      return replace;
+    });
+    return { after, count };
+  }
+  async function textReplace(params) {
+    const p = params || {};
+    const find = p.find;
+    if (typeof find !== "string" || find.length === 0) {
+      throw new Error("Missing or empty find parameter");
+    }
+    const replace = p.replace;
+    if (typeof replace !== "string") {
+      throw new Error("Missing replace parameter");
+    }
+    const useRegex = p.regex === true;
+    const caseSensitive = p.caseSensitive !== false;
+    const all = p.all !== false;
+    const dryRun = p.dryRun === true;
+    const scopeRootId = typeof p.scopeRootId === "string" && p.scopeRootId.length > 0 ? p.scopeRootId : null;
+    const rawMaxNodes = typeof p.maxNodes === "number" && isFinite(p.maxNodes) ? Math.floor(p.maxNodes) : TEXT_REPLACE_DEFAULT_MAX_NODES;
+    const maxNodes = Math.max(1, Math.min(TEXT_REPLACE_MAX_NODES, rawMaxNodes));
+    if (!dryRun && !p.allowEdit) {
+      throw new Error(ERRORS.READ_ONLY_MODE);
+    }
+    let compiled = null;
+    if (useRegex) {
+      try {
+        compiled = new RegExp(find, "g" + (caseSensitive ? "" : "i"));
+      } catch (error) {
+        throw new Error(`Invalid regex pattern: ${describeError(error)}`);
+      }
+    }
+    const roots = [];
+    const pushRoot = (id) => {
+      if (typeof id !== "string") return;
+      const trimmed = id.trim();
+      if (trimmed.length > 0 && roots.indexOf(trimmed) === -1) roots.push(trimmed);
+    };
+    pushRoot(p.nodeId);
+    if (Array.isArray(p.nodeIds)) {
+      for (const id of p.nodeIds) pushRoot(id);
+    }
+    if (roots.length === 0) {
+      if (scopeRootId) pushRoot(scopeRootId);
+      else if (figma.currentPage) pushRoot(figma.currentPage.id);
+    }
+    const pageLoads = createPageLoadCoordinator();
+    const results = [];
+    const missingNodeIds = [];
+    const pageFailedNodes = [];
+    let scannedTextNodes = 0;
+    let matchedNodes = 0;
+    let totalReplacements = 0;
+    let succeeded = 0;
+    let failed = 0;
+    let skipped = 0;
+    let visited = 0;
+    let truncated = false;
+    const isInScope = (node) => {
+      if (!scopeRootId) return true;
+      let current = node;
+      while (current && current.type !== "DOCUMENT") {
+        if (current.id === scopeRootId) return true;
+        current = current.parent;
+      }
+      return false;
+    };
+    const processTextNode = async (node) => {
+      const nodeId = node.id;
+      const nodeName = node.name;
+      const before = node.characters;
+      let after = before;
+      let replacedCount = 0;
+      if (useRegex && compiled) {
+        const res = applyRegexReplacement(before, compiled, replace, all);
+        after = res.after;
+        replacedCount = res.count;
+      } else {
+        const res = applyLiteralReplacement(before, find, replace, caseSensitive, all);
+        after = res.after;
+        replacedCount = res.count;
+      }
+      if (after === before) return;
+      if (!isInScope(node)) {
+        skipped++;
+        results.push({
+          nodeId,
+          nodeName,
+          status: "skipped",
+          success: false,
+          error: "Node is outside the editable scope"
+        });
+        return;
+      }
+      const lockedAncestor = findLockedAncestor(node);
+      if (lockedAncestor) {
+        skipped++;
+        results.push({
+          nodeId,
+          nodeName,
+          status: "skipped",
+          success: false,
+          error: `Node is locked (or inside locked ancestor '${lockedAncestor.name}'); unlock it before editing`
+        });
+        return;
+      }
+      matchedNodes++;
+      totalReplacements += replacedCount;
+      if (dryRun) {
+        succeeded++;
+        results.push({
+          nodeId,
+          nodeName,
+          status: "success",
+          success: true,
+          applied: false,
+          replacedCount,
+          before,
+          after
+        });
+        return;
+      }
+      const report = {};
+      try {
+        const ok = await setCharacters(node, after, void 0, report);
+        if (!ok) {
+          throw new Error(`Failed to set characters on node ${nodeId}`);
+        }
+        succeeded++;
+        results.push({
+          nodeId,
+          nodeName,
+          status: "success",
+          success: true,
+          applied: true,
+          replacedCount,
+          before,
+          after
+        });
+      } catch (error) {
+        failed++;
+        const row = {
+          nodeId,
+          nodeName,
+          status: "failed",
+          success: false,
+          error: `Error applying replacement: ${describeError(error)}`,
+          before
+        };
+        if (report.fontMutated) {
+          row.partialMutation = true;
+          row.whatChanged = "the node's font was changed to satisfy the text edit before the character assignment failed";
+          row.before = { fontName: report.beforeFont };
+        }
+        results.push(row);
+      }
+    };
+    const walkRoot = async (root) => {
+      const stack = [root];
+      let sinceYield = 0;
+      while (stack.length > 0) {
+        if (visited >= maxNodes) {
+          truncated = true;
+          break;
+        }
+        const current = stack.pop();
+        visited++;
+        sinceYield++;
+        if (current.type === "TEXT") {
+          scannedTextNodes++;
+          await processTextNode(current);
+        }
+        if (sinceYield >= TEXT_REPLACE_YIELD_EVERY) {
+          sinceYield = 0;
+          await yieldToEventLoop();
+        }
+        const children = readChildNodes(current);
+        for (let i = children.length - 1; i >= 0; i--) {
+          stack.push(children[i]);
+        }
+      }
+    };
+    for (const id of roots) {
+      if (truncated) break;
+      let root;
+      try {
+        root = await figma.getNodeByIdAsync(id);
+      } catch (e) {
+        missingNodeIds.push(id);
+        continue;
+      }
+      if (!root) {
+        missingNodeIds.push(id);
+        continue;
+      }
+      if (root.type === "DOCUMENT") {
+        const pages = readChildNodes(root);
+        for (const page of pages) {
+          if (truncated) break;
+          const loaded = await pageLoads.load(page);
+          if (!loaded.ok) {
+            pageFailedNodes.push({ nodeId: page.id, pageId: page.id, error: loaded.error });
+            continue;
+          }
+          await walkRoot(page);
+        }
+        continue;
+      }
+      const containingPage = getContainingPageNode(root);
+      if (containingPage) {
+        const loaded = await pageLoads.load(containingPage);
+        if (!loaded.ok) {
+          pageFailedNodes.push({ nodeId: id, pageId: containingPage.id, error: loaded.error });
+          continue;
+        }
+      }
+      await walkRoot(root);
+    }
+    const envelope = results.length === 0 ? { success: true, status: "success", requestedCount: 0, succeededCount: 0, failedCount: 0, skippedCount: 0 } : batchEnvelope(results.length, succeeded, failed, skipped);
+    return Object.assign({}, envelope, {
+      results,
+      scannedTextNodes,
+      matchedNodes,
+      totalReplacements,
+      dryRun,
+      truncated: truncated || void 0,
+      missingNodeIds: missingNodeIds.length ? missingNodeIds : void 0,
+      pageFailedNodes: pageFailedNodes.length ? pageFailedNodes : void 0,
+      coverage: pageLoads.coverage()
+    });
   }
 
   // plugin/handlers/annotationHandlers.ts
@@ -8764,6 +9124,308 @@ Processing annotation ${i + 1}/${annotations.length}:`,
     };
   }
 
+  // plugin/handlers/nodeStateHandlers.ts
+  async function setNodeVisibility(params) {
+    const nodes = params && params.nodes;
+    if (!nodes || !Array.isArray(nodes)) {
+      throw new Error("Missing or invalid nodes parameter");
+    }
+    const results = [];
+    let succeeded = 0;
+    let failed = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      const item = nodes[i] || {};
+      const nodeId = typeof item.nodeId === "string" && item.nodeId.length > 0 ? item.nodeId : "unknown";
+      if (nodeId === "unknown") {
+        failed++;
+        results.push({
+          nodeId,
+          status: "failed",
+          success: false,
+          error: "Missing nodeId in nodes entry"
+        });
+        if ((i + 1) % 25 === 0) {
+          await yieldToEventLoop();
+        }
+        continue;
+      }
+      const wantsVisible = item.visible !== void 0;
+      const wantsLocked = item.locked !== void 0;
+      if (!wantsVisible && !wantsLocked) {
+        failed++;
+        results.push({
+          nodeId,
+          status: "failed",
+          success: false,
+          error: "Each item must specify at least one of visible or locked"
+        });
+        if ((i + 1) % 25 === 0) {
+          await yieldToEventLoop();
+        }
+        continue;
+      }
+      try {
+        const node = await figma.getNodeByIdAsync(nodeId);
+        if (!node) {
+          failed++;
+          results.push({
+            nodeId,
+            status: "failed",
+            success: false,
+            error: `Node not found: ${nodeId}`
+          });
+        } else {
+          let unsupportedError = "";
+          if (wantsVisible && !("visible" in node)) {
+            unsupportedError = `Node type ${node.type} does not support 'visible'`;
+          } else if (wantsLocked && !("locked" in node)) {
+            unsupportedError = `Node type ${node.type} does not support 'locked'`;
+          }
+          if (unsupportedError) {
+            failed++;
+            results.push({
+              nodeId,
+              nodeName: node.name,
+              type: node.type,
+              status: "failed",
+              success: false,
+              error: unsupportedError
+            });
+          } else {
+            const anyNode = node;
+            if (wantsVisible) anyNode.visible = !!item.visible;
+            if (wantsLocked) anyNode.locked = !!item.locked;
+            const row = {
+              nodeId,
+              nodeName: node.name,
+              type: node.type,
+              status: "success",
+              success: true
+            };
+            if (wantsVisible) row.visible = anyNode.visible;
+            if (wantsLocked) row.locked = anyNode.locked;
+            results.push(row);
+            succeeded++;
+          }
+        }
+      } catch (error) {
+        failed++;
+        results.push({
+          nodeId,
+          status: "failed",
+          success: false,
+          error: describeError(error)
+        });
+      }
+      if ((i + 1) % 25 === 0) {
+        await yieldToEventLoop();
+      }
+    }
+    return Object.assign(batchEnvelope(nodes.length, succeeded, failed, 0), {
+      results
+    });
+  }
+
+  // plugin/handlers/instanceManageHandlers.ts
+  var VALID_ACTIONS = ["detach", "reset_overrides", "remove_overrides", "swap_component"];
+  async function manageInstance(params) {
+    const nodeId = params ? params.nodeId : void 0;
+    const action = params ? params.action : void 0;
+    if (typeof nodeId !== "string" || nodeId.length === 0) {
+      throw new Error("missing nodeId parameter");
+    }
+    if (VALID_ACTIONS.indexOf(action) === -1) {
+      throw new Error(`invalid action parameter: '${action}'. Use one of: ${VALID_ACTIONS.join(", ")}`);
+    }
+    const node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) {
+      throw new Error(`Node not found with ID: ${nodeId}`);
+    }
+    if (node.type !== "INSTANCE") {
+      throw new Error(`Target node must be an INSTANCE, got ${node.type}`);
+    }
+    const instance = node;
+    try {
+      if (action === "detach") {
+        const instanceAncestor = findInstanceAncestor(instance);
+        if (instanceAncestor) {
+          throw new Error(`Operation Denied: Cannot detach '${instance.name}' because detaching a nested instance would also detach its ancestor instances ('${instanceAncestor.name}'). Detach the outermost instance instead or edit the main component.`);
+        }
+        const detached = instance.detachInstance();
+        return {
+          success: true,
+          action,
+          id: detached.id,
+          name: detached.name,
+          type: detached.type,
+          previousType: "INSTANCE"
+        };
+      }
+      if (action === "reset_overrides") {
+        if (typeof instance.resetOverrides !== "function") {
+          throw new Error("resetOverrides is not available on this instance");
+        }
+        instance.resetOverrides();
+        return {
+          success: true,
+          action,
+          id: instance.id,
+          name: instance.name,
+          type: "INSTANCE"
+        };
+      }
+      if (action === "remove_overrides") {
+        if (typeof instance.removeOverrides !== "function") {
+          throw new Error("removeOverrides is not available on this instance");
+        }
+        instance.removeOverrides();
+        return {
+          success: true,
+          action,
+          id: instance.id,
+          name: instance.name,
+          type: "INSTANCE"
+        };
+      }
+      const mainComponentId = params ? params.mainComponentId : void 0;
+      if (typeof mainComponentId !== "string" || mainComponentId.length === 0) {
+        throw new Error("Missing mainComponentId parameter (required for swap_component)");
+      }
+      const component = await figma.getNodeByIdAsync(mainComponentId);
+      if (!component) {
+        throw new Error(`Main component not found with ID: ${mainComponentId}`);
+      }
+      if (component.type !== "COMPONENT") {
+        throw new Error(`Target mainComponentId must reference a COMPONENT node, got ${component.type}. A COMPONENT_SET is not directly swappable; pass a component within the set instead.`);
+      }
+      instance.swapComponent(component);
+      let main = null;
+      try {
+        main = await instance.getMainComponentAsync();
+      } catch (e) {
+        main = null;
+      }
+      return {
+        success: true,
+        action,
+        id: instance.id,
+        name: instance.name,
+        type: "INSTANCE",
+        mainComponentId: main ? main.id : mainComponentId,
+        mainComponentName: main ? main.name : component.name
+      };
+    } catch (error) {
+      throw new Error(`instance_manage ${action} failed: ${describeError(error)}`);
+    }
+  }
+
+  // plugin/handlers/viewportHandlers.ts
+  function round3(value) {
+    return Math.round(value * 1e3) / 1e3;
+  }
+  function snapshotViewport() {
+    const viewport = figma.viewport;
+    const snapshot = {
+      center: {
+        x: round3(viewport.center.x),
+        y: round3(viewport.center.y)
+      },
+      zoom: round3(viewport.zoom)
+    };
+    try {
+      const bounds = viewport.bounds;
+      if (bounds && typeof bounds === "object") {
+        snapshot.bounds = {
+          x: round3(bounds.x),
+          y: round3(bounds.y),
+          width: round3(bounds.width),
+          height: round3(bounds.height)
+        };
+      }
+    } catch (e) {
+    }
+    return snapshot;
+  }
+  async function getViewport(_params) {
+    return Object.assign({ success: true }, snapshotViewport());
+  }
+  async function setViewport(params) {
+    const { nodeId, nodeIds, center, zoom } = params || {};
+    const hasNodeId = typeof nodeId === "string" && nodeId.trim().length > 0;
+    const hasNodeIds = Array.isArray(nodeIds) && nodeIds.length > 0;
+    const hasCenter = center !== void 0 && center !== null;
+    const hasZoom = zoom !== void 0 && zoom !== null;
+    if (!hasNodeId && !hasNodeIds && !hasCenter && !hasZoom) {
+      throw new Error("Missing viewport target: provide nodeId/nodeIds or center/zoom");
+    }
+    let targetCenter = null;
+    if (hasCenter) {
+      if (typeof center !== "object" || Array.isArray(center) || typeof center.x !== "number" || !isFinite(center.x) || typeof center.y !== "number" || !isFinite(center.y)) {
+        throw new Error("Invalid center: expected { x, y } numbers");
+      }
+      targetCenter = { x: center.x, y: center.y };
+    }
+    let targetZoom = null;
+    if (hasZoom) {
+      if (typeof zoom !== "number" || !isFinite(zoom) || zoom <= 0) {
+        throw new Error("Invalid zoom value: must be a positive number");
+      }
+      if (zoom < 0.01 || zoom > 256) {
+        throw new Error("Invalid zoom value: must be between 0.01 and 256");
+      }
+      targetZoom = zoom;
+    }
+    const requestedIds = [];
+    const collectId = (raw) => {
+      if (typeof raw !== "string") return;
+      const id = raw.trim();
+      if (id.length === 0 || requestedIds.indexOf(id) !== -1) return;
+      requestedIds.push(id);
+    };
+    if (hasNodeId) collectId(nodeId);
+    if (Array.isArray(nodeIds)) {
+      for (const raw of nodeIds) collectId(raw);
+    }
+    const resolvedNodes = [];
+    for (const id of requestedIds) {
+      const node = await figma.getNodeByIdAsync(id);
+      if (!node) {
+        throw new Error(`Node not found with ID: ${id}`);
+      }
+      if (node.type === "PAGE" || node.type === "DOCUMENT") {
+        throw new Error(`Cannot fit node type ${node.type} into view; provide scene nodes`);
+      }
+      resolvedNodes.push(node);
+    }
+    let fitNodeIds;
+    if (resolvedNodes.length > 0) {
+      const pages = [];
+      for (const node of resolvedNodes) {
+        const page = getContainingPageNode(node);
+        if (page && !pages.some((p) => p.id === page.id)) pages.push(page);
+      }
+      if (pages.length > 1) {
+        throw new Error("Cannot fit nodes from multiple pages in one viewport_set call; group nodeIds by page");
+      }
+      if (pages.length === 1 && pages[0].id !== figma.currentPage.id) {
+        await figma.setCurrentPageAsync(pages[0]);
+      }
+      figma.viewport.scrollAndZoomIntoView(resolvedNodes);
+      fitNodeIds = resolvedNodes.map((node) => node.id);
+    }
+    if (targetCenter) {
+      figma.viewport.center = { x: targetCenter.x, y: targetCenter.y };
+    }
+    if (targetZoom !== null) {
+      figma.viewport.zoom = targetZoom;
+    }
+    const result = Object.assign({ success: true }, snapshotViewport());
+    if (fitNodeIds) {
+      result.fitNodeIds = fitNodeIds;
+    }
+    return result;
+  }
+
   // plugin/utils/scopeLink.ts
   function parseNodeIdFromUrl(url) {
     if (typeof url !== "string") return null;
@@ -9239,6 +9901,12 @@ Processing annotation ${i + 1}/${annotations.length}:`,
           }
         }
         return await setMultipleTextContents(params);
+      // figma-mcp-server 定制：text_replace 全局查找替换（scope/lock 由 handler 逐节点判定并产出 skipped 行）
+      case "text_replace":
+        return await textReplace(Object.assign({}, params, {
+          scopeRootId: state.scopeRootId || void 0,
+          allowEdit: !!state.allowEditNode
+        }));
       case "text_set_style":
         await validateSingleNodeWrite(params, { checkLocked: true });
         return await setTextStyle(params);
@@ -9352,6 +10020,44 @@ Processing annotation ${i + 1}/${annotations.length}:`,
       case "instance_set_property":
         await validateSingleNodeWrite(params, { checkLocked: true });
         return await setComponentInstanceProperty(params);
+      // figma-mcp-server 定制：instance_manage（detach/reset_overrides/remove_overrides/swap_component）
+      case "instance_manage":
+        await validateSingleNodeWrite(params, { checkLocked: true, checkScopeRoot: params.action === "detach" });
+        return await manageInstance(params);
+      // figma-mcp-server 定制：node_set_visibility 批量设置 visible/locked
+      case "node_set_visibility": {
+        if (!state.allowEditNode) throw new Error(ERRORS.READ_ONLY_MODE);
+        if (!params || !Array.isArray(params.nodes)) throw new Error("Missing or Invalid nodes parameter");
+        if (!state.scopeRootId) throw new Error(formatScopeError2(ERRORS.OUTSIDE_SCOPE));
+        const visScopeRoot = await figma.getNodeByIdAsync(state.scopeRootId);
+        if (!visScopeRoot) {
+          throw new Error(`${ERRORS.SCOPE_DELETED} (Missing Scope Node ID: ${state.scopeRootId})`);
+        }
+        assertNoDuplicateTargets(params.nodes);
+        const strictVis = params.strictNames !== false;
+        for (const item of params.nodes) {
+          const node = await figma.getNodeByIdAsync(item ? item.nodeId : null);
+          if (!node) {
+            throw new Error(`Node ${item && item.nodeId} not found`);
+          }
+          if (!checkScopeAccessRef(node, visScopeRoot)) {
+            throw new Error(formatScopeError2(ERRORS.OUTSIDE_SCOPE));
+          }
+          if (strictVis && node.name !== item.nodeName) {
+            throw new Error(ERRORS.NAME_MISMATCH);
+          }
+          const lockedAncestor = node.parent ? findLockedAncestor(node.parent) : null;
+          if (lockedAncestor) {
+            throw new Error(`Operation Denied: Node '${node.name}' (or one of its ancestors, '${lockedAncestor.name}') is locked. Unlock the layer in Figma, or ask the user to unlock it, before editing.`);
+          }
+          const unlockSelf = item && item.locked === false;
+          const idempotentRelock = item && item.locked === true && item.visible === void 0 && node.locked === true;
+          if (!unlockSelf && !idempotentRelock) {
+            assertNotLocked(node);
+          }
+        }
+        return await setNodeVisibility(params);
+      }
       case "component_manage_property":
         await validateSingleNodeWrite(params, { checkLocked: true, checkRemoteAsset: true });
         return await manageComponentProperty(params);
@@ -9414,6 +10120,11 @@ Processing annotation ${i + 1}/${annotations.length}:`,
         return await updateReactions(params);
       case "view_navigate":
         return await viewNavigate(params);
+      // figma-mcp-server 定制：视口读写
+      case "viewport_get":
+        return await getViewport(params);
+      case "viewport_set":
+        return await setViewport(params);
       case "variable_list":
         return await getVariables(params);
       case "variable_manage":

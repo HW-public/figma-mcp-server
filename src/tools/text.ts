@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { sendCommandToFigma } from "../bridge/client.js";
-import { toolResult, looseOutput, batchResults } from "./_result.js";
+import { toolResult, looseOutput, batchResults, pageCoverage } from "./_result.js";
 import { noDuplicateTargets } from "./_batch.js";
 
 export function registerTextTools(server: McpServer) {
@@ -116,6 +116,51 @@ export function registerTextTools(server: McpServer) {
         },
         async (params: any) => {
             const result = await sendCommandToFigma("text_set_style", params);
+            return toolResult(result);
+        }
+    );
+
+    // 3. Replace Text Tool
+    // figma-mcp-server 定制：text_replace —— 跨 TEXT 节点的文档/范围级查找替换
+    server.registerTool(
+        "text_replace",
+        {
+            title: "Replace Text",
+            description: "Find and replace across all TEXT nodes under the given roots (or the editable scope/current page when omitted). Supports literal substring search (default) or regex (`regex: true`), case-insensitive matching (`caseSensitive: false`), replace-all or first-only per node (`all: false`), a traversal budget (`maxNodes`, default 5000) with `truncated` flag, and `dryRun: true` to preview without mutating. Locked nodes and nodes outside the editable scope are reported as skipped rows; per-node failures carry partialMutation disclosure when the font was changed before a failed assignment. Returns per-node rows plus scannedTextNodes/matchedNodes/totalReplacements. Only operates on TEXT nodes; for known node IDs and exact content use `text_set_content` instead.",
+            inputSchema: z.object({
+                find: z.string().min(1).describe("Literal text (or regex pattern when regex=true) to search for"),
+                replace: z.string().describe("Replacement text (may be empty to delete matches)"),
+                regex: z.boolean().optional().describe("Treat `find` as a JavaScript regular expression (default false = literal)"),
+                caseSensitive: z.boolean().optional().describe("Case-sensitive matching (default true)"),
+                all: z.boolean().optional().describe("Replace all occurrences in each node (default true); false replaces only the first match per node"),
+                nodeId: z.string().optional().describe("Single root node ID to search under"),
+                nodeIds: z.array(z.string()).optional().describe("Multiple root node IDs to search under; omit both nodeId/nodeIds to search the editable scope/current page"),
+                maxNodes: z.number().int().min(1).max(50000).default(5000).describe("Traversal node budget before truncating (default 5000)"),
+                dryRun: z.boolean().optional().describe("true = only report matches and would-be results without modifying the document"),
+            }),
+            outputSchema: looseOutput({
+                success: z.boolean().describe("Whether all matched nodes succeeded (or would succeed in dryRun)"),
+                status: z.enum(["success", "partial_success", "failed"]).describe("Overall status of the batch operation"),
+                requestedCount: z.number().describe("Number of matched nodes processed"),
+                succeededCount: z.number().describe("Number of nodes successfully updated (or would be in dryRun)"),
+                failedCount: z.number().describe("Number of nodes that failed"),
+                skippedCount: z.number().describe("Number of matched nodes skipped (locked/outside scope)"),
+                results: batchResults("Results per matched text node, in traversal order"),
+                scannedTextNodes: z.number().optional().describe("Number of TEXT nodes visited"),
+                matchedNodes: z.number().optional().describe("Number of TEXT nodes whose text changed (or would change)"),
+                totalReplacements: z.number().optional().describe("Total replacements made (or would be made)"),
+                dryRun: z.boolean().optional(),
+                truncated: z.boolean().optional().describe("True when traversal stopped at maxNodes"),
+                missingNodeIds: z.array(z.string()).optional(),
+                pageFailedNodes: z.array(z.any()).optional(),
+                coverage: pageCoverage,
+            }),
+            annotations: {
+                openWorldHint: true
+            }
+        },
+        async (params: any) => {
+            const result = await sendCommandToFigma("text_replace", params);
             return toolResult(result);
         }
     );

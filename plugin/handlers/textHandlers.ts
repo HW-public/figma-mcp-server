@@ -6,9 +6,10 @@
 import { generateCommandId, sendProgressUpdate } from '../utils/progressUtils.js';
 import { yieldToEventLoop } from '../utils/helpers.js';
 import { setCharacters } from '../utils/textUtils.js';
-import { collectNodesToProcess } from '../utils/nodeUtils.js';
+import { collectNodesToProcess, findLockedAncestor, getContainingPageNode } from '../utils/nodeUtils.js';
 import { batchEnvelope } from '../utils/batchResult.js';
-import { describeError } from '../utils/errors.js';
+import { describeError, ERRORS } from '../utils/errors.js';
+import { createPageLoadCoordinator } from '../utils/pageLoad.js';
 
 
 
@@ -301,4 +302,312 @@ export async function setTextStyle(params: any) {
         fontName: node.fontName !== figma.mixed ? node.fontName : "Mixed",
         fontSize: node.fontSize !== figma.mixed ? node.fontSize : "Mixed"
     };
+}
+
+// figma-mcp-server 定制：text_replace —— 跨节点文本查找替换（literal / regex）
+const TEXT_REPLACE_DEFAULT_MAX_NODES = 5000;
+const TEXT_REPLACE_MAX_NODES = 50000;
+const TEXT_REPLACE_YIELD_EVERY = 100;
+
+function readChildNodes(node: any): any[] {
+    try {
+        if ('children' in node && Array.isArray(node.children)) return node.children;
+    } catch { /* unloaded page children */ }
+    return [];
+}
+
+function applyLiteralReplacement(
+    before: string,
+    find: string,
+    replace: string,
+    caseSensitive: boolean,
+    all: boolean
+): { after: string; count: number } {
+    if (find.length === 0) return { after: before, count: 0 };
+    const haystack = caseSensitive ? before : before.toLowerCase();
+    const needle = caseSensitive ? find : find.toLowerCase();
+    let result = "";
+    let cursor = 0;
+    let count = 0;
+    while (true) {
+        const idx = haystack.indexOf(needle, cursor);
+        if (idx === -1) break;
+        result += before.slice(cursor, idx) + replace;
+        cursor = idx + needle.length;
+        count++;
+        if (!all) break;
+    }
+    if (count === 0) return { after: before, count: 0 };
+    result += before.slice(cursor);
+    return { after: result, count };
+}
+
+function applyRegexReplacement(
+    before: string,
+    compiled: RegExp,
+    replace: string,
+    all: boolean
+): { after: string; count: number } {
+    const flags = all ? compiled.flags : compiled.flags.replace("g", "");
+    const re = new RegExp(compiled.source, flags);
+    let count = 0;
+    const after = before.replace(re, () => {
+        count++;
+        return replace;
+    });
+    return { after, count };
+}
+
+/**
+ * figma-mcp-server 定制：text_replace
+ * 在给定根节点（或可编辑范围 / 当前页）下的所有 TEXT 节点中做查找替换。
+ * 支持字面量与正则、大小写敏感开关、每节点全部/首个匹配替换、dryRun 预览、
+ * maxNodes 遍历预算与单节点失败时的 partialMutation 披露。
+ */
+export async function textReplace(params: any) {
+    const p = params || {};
+    const find = p.find;
+    if (typeof find !== "string" || find.length === 0) {
+        throw new Error("Missing or empty find parameter");
+    }
+    const replace = p.replace;
+    if (typeof replace !== "string") {
+        throw new Error("Missing replace parameter");
+    }
+    const useRegex = p.regex === true;
+    const caseSensitive = p.caseSensitive !== false;
+    const all = p.all !== false;
+    const dryRun = p.dryRun === true;
+    const scopeRootId = typeof p.scopeRootId === "string" && p.scopeRootId.length > 0 ? p.scopeRootId : null;
+    const rawMaxNodes = typeof p.maxNodes === "number" && isFinite(p.maxNodes)
+        ? Math.floor(p.maxNodes)
+        : TEXT_REPLACE_DEFAULT_MAX_NODES;
+    const maxNodes = Math.max(1, Math.min(TEXT_REPLACE_MAX_NODES, rawMaxNodes));
+
+    if (!dryRun && !p.allowEdit) {
+        throw new Error(ERRORS.READ_ONLY_MODE);
+    }
+
+    let compiled: RegExp | null = null;
+    if (useRegex) {
+        try {
+            compiled = new RegExp(find, "g" + (caseSensitive ? "" : "i"));
+        } catch (error: any) {
+            throw new Error(`Invalid regex pattern: ${describeError(error)}`);
+        }
+    }
+
+    const roots: string[] = [];
+    const pushRoot = (id: any) => {
+        if (typeof id !== "string") return;
+        const trimmed = id.trim();
+        if (trimmed.length > 0 && roots.indexOf(trimmed) === -1) roots.push(trimmed);
+    };
+    pushRoot(p.nodeId);
+    if (Array.isArray(p.nodeIds)) {
+        for (const id of p.nodeIds) pushRoot(id);
+    }
+    if (roots.length === 0) {
+        if (scopeRootId) pushRoot(scopeRootId);
+        else if (figma.currentPage) pushRoot(figma.currentPage.id);
+    }
+
+    const pageLoads = createPageLoadCoordinator();
+    const results: any[] = [];
+    const missingNodeIds: string[] = [];
+    const pageFailedNodes: { nodeId: string; pageId: string; error?: any }[] = [];
+    let scannedTextNodes = 0;
+    let matchedNodes = 0;
+    let totalReplacements = 0;
+    let succeeded = 0;
+    let failed = 0;
+    let skipped = 0;
+    let visited = 0;
+    let truncated = false;
+
+    const isInScope = (node: any): boolean => {
+        if (!scopeRootId) return true;
+        let current: any = node;
+        while (current && current.type !== "DOCUMENT") {
+            if (current.id === scopeRootId) return true;
+            current = current.parent;
+        }
+        return false;
+    };
+
+    const processTextNode = async (node: any): Promise<void> => {
+        const nodeId = node.id;
+        const nodeName = node.name;
+        const before: string = node.characters;
+        let after = before;
+        let replacedCount = 0;
+        if (useRegex && compiled) {
+            const res = applyRegexReplacement(before, compiled, replace, all);
+            after = res.after;
+            replacedCount = res.count;
+        } else {
+            const res = applyLiteralReplacement(before, find, replace, caseSensitive, all);
+            after = res.after;
+            replacedCount = res.count;
+        }
+        if (after === before) return;
+
+        if (!isInScope(node)) {
+            skipped++;
+            results.push({
+                nodeId,
+                nodeName,
+                status: "skipped",
+                success: false,
+                error: "Node is outside the editable scope",
+            });
+            return;
+        }
+
+        const lockedAncestor = findLockedAncestor(node);
+        if (lockedAncestor) {
+            skipped++;
+            results.push({
+                nodeId,
+                nodeName,
+                status: "skipped",
+                success: false,
+                error: `Node is locked (or inside locked ancestor '${lockedAncestor.name}'); unlock it before editing`,
+            });
+            return;
+        }
+
+        matchedNodes++;
+        totalReplacements += replacedCount;
+
+        if (dryRun) {
+            succeeded++;
+            results.push({
+                nodeId,
+                nodeName,
+                status: "success",
+                success: true,
+                applied: false,
+                replacedCount,
+                before,
+                after,
+            });
+            return;
+        }
+
+        const report: { fontMutated?: boolean; beforeFont?: any } = {};
+        try {
+            const ok = await setCharacters(node, after, undefined, report);
+            if (!ok) {
+                throw new Error(`Failed to set characters on node ${nodeId}`);
+            }
+            succeeded++;
+            results.push({
+                nodeId,
+                nodeName,
+                status: "success",
+                success: true,
+                applied: true,
+                replacedCount,
+                before,
+                after,
+            });
+        } catch (error: any) {
+            failed++;
+            const row: any = {
+                nodeId,
+                nodeName,
+                status: "failed",
+                success: false,
+                error: `Error applying replacement: ${describeError(error)}`,
+                before,
+            };
+            if (report.fontMutated) {
+                row.partialMutation = true;
+                row.whatChanged = "the node's font was changed to satisfy the text edit before the character assignment failed";
+                row.before = { fontName: report.beforeFont };
+            }
+            results.push(row);
+        }
+    };
+
+    const walkRoot = async (root: any): Promise<void> => {
+        const stack: any[] = [root];
+        let sinceYield = 0;
+        while (stack.length > 0) {
+            if (visited >= maxNodes) {
+                truncated = true;
+                break;
+            }
+            const current = stack.pop();
+            visited++;
+            sinceYield++;
+            if (current.type === "TEXT") {
+                scannedTextNodes++;
+                await processTextNode(current);
+            }
+            if (sinceYield >= TEXT_REPLACE_YIELD_EVERY) {
+                sinceYield = 0;
+                await yieldToEventLoop();
+            }
+            const children = readChildNodes(current);
+            for (let i = children.length - 1; i >= 0; i--) {
+                stack.push(children[i]);
+            }
+        }
+    };
+
+    for (const id of roots) {
+        if (truncated) break;
+        let root: any;
+        try {
+            root = await figma.getNodeByIdAsync(id);
+        } catch {
+            missingNodeIds.push(id);
+            continue;
+        }
+        if (!root) {
+            missingNodeIds.push(id);
+            continue;
+        }
+        if (root.type === "DOCUMENT") {
+            const pages = readChildNodes(root);
+            for (const page of pages) {
+                if (truncated) break;
+                const loaded = await pageLoads.load(page as PageNode);
+                if (!loaded.ok) {
+                    pageFailedNodes.push({ nodeId: page.id, pageId: page.id, error: loaded.error });
+                    continue;
+                }
+                await walkRoot(page);
+            }
+            continue;
+        }
+        const containingPage = getContainingPageNode(root) as PageNode | null;
+        if (containingPage) {
+            const loaded = await pageLoads.load(containingPage);
+            if (!loaded.ok) {
+                pageFailedNodes.push({ nodeId: id, pageId: containingPage.id, error: loaded.error });
+                continue;
+            }
+        }
+        await walkRoot(root);
+    }
+
+    // 零匹配是成功的 no-op；batchEnvelope 的 failed 语义只适用于“有目标但全部失败”
+    const envelope = results.length === 0
+        ? { success: true, status: "success", requestedCount: 0, succeededCount: 0, failedCount: 0, skippedCount: 0 }
+        : batchEnvelope(results.length, succeeded, failed, skipped);
+
+    return Object.assign({}, envelope, {
+        results,
+        scannedTextNodes,
+        matchedNodes,
+        totalReplacements,
+        dryRun,
+        truncated: truncated || undefined,
+        missingNodeIds: missingNodeIds.length ? missingNodeIds : undefined,
+        pageFailedNodes: pageFailedNodes.length ? pageFailedNodes : undefined,
+        coverage: pageLoads.coverage(),
+    });
 }
