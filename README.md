@@ -44,7 +44,7 @@
 | 会话通道 | `client/` | live 瘦客户端（broker 通信）+ REST 读通道（Figma API） | 每会话 1 |
 | 进程编排 | `broker/` | 守护进程：端口抢占、子进程生命周期、每频道独立 FIFO 队列（批处理全局互斥锁）、频道池持久化、只读缓存、工具表推送、更新探测与自愈 | 全机 1 |
 | 插件桥 | `bridge/` | 连接 Figma 插件的子进程对（MCP child + WS 桥）及其支撑模块 | 全机 1 对 |
-| 工具层 | `tools/` | 60 个 live 工具的 zod schema 定义（bridge/server.ts 注册）；渠道/更新等 broker 本地工具在 `broker/` | — |
+| 工具层 | `tools/` | 64 个 live 工具的 zod schema 定义（bridge/server.ts 注册）；渠道/更新等 broker 本地工具在 `broker/` | — |
 | 协议层 | `protocol/` | 频道握手协议、错误码、节点类型、版本常量（多方共用，无依赖） | — |
 | 插件端 | `plugin/` | Figma 沙箱内运行的插件（UI/频道卡/handler），一窗口一插件一频道 | Figma 内 1 |
 
@@ -58,7 +58,7 @@
 - **版本握手**：broker spawn 子进程时经 env 注入构建版本，频道握手 serverVersion 与插件同源比对，不一致即 VERSION_MISMATCH 拒连
 - **工具表推送**：broker 在客户端认证时和桥就绪时主动推送工具表，瘦客户端不会停留在空表（消除启动竞态）
 - **插件桥双进程**：socket.ts 持有 WS 桥（:3055，插件唯一接入点），server.ts 是 MCP child（stdio），两者经 WS 中继命令/回执，崩溃由 broker 重拉
-- **风暴读缓存**：15 个只读工具（node_info/page_info/get_metadata/find_nodes/viewport_get/selection_get 等，schema 带 readOnlyHint）按 工具+规范化参数 缓存 TTL 毫秒（`FIGMA_MCP_READ_CACHE_TTL_MS`，默认 1500，≤0 禁用）；任何写工具成功即整表清空，读响应带 `fromCache`/`snapshotAgeMs` 可自查是否命中缓存
+- **风暴读缓存**：16 个只读工具（node_info/page_info/get_metadata/find_nodes/viewport_get/selection_get/list_fonts 等，schema 带 readOnlyHint）按 工具+规范化参数 缓存 TTL 毫秒（`FIGMA_MCP_READ_CACHE_TTL_MS`，默认 1500，≤0 禁用）；任何写工具成功即整表清空，读响应带 `fromCache`/`snapshotAgeMs` 可自查是否命中缓存
 - **多频道**：一个 MCP 同时服务多个 Figma 窗口（多文档并行）。`channel_list` 看频道池 + 文档名映射 + 本会话绑定；`channel_use` 把本会话绑定到频道；路由优先级 `args.channel` > 会话绑定 > 默认频道；未 join 的频道返回 `CHANNEL_NOT_JOINED`；batch 每个 op 可带 `channel`
 - **崩溃自愈**：socket 桥退出 2 秒自动重拉（EADDRINUSE/正常退出不重拉）；内部子进程 WS 死亡自动重建（复用重试+重进频道）；`channel.json` 持久化频道池，broker 重启自动接回；pid 文件在抢端口成功后才写
 - **更新检测**：broker 启动时异步探测 GitHub Releases（3s 超时、失败静默）；有新版写 `update-available.json`（含各资产 size + sha256）并推送提示给已连接客户端（瘦客户端 stderr → MCP 宿主日志/界面可见）。用 `update_status` 工具可随时查询（`refresh:true` 强制重查）
@@ -175,7 +175,7 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 - `get_design_context` — 传 Figma URL 或 fileKey，返回裁剪后的结构/尺寸/颜色/文本/自动布局（面向代码生成）
 - `download_images` — 批量导出节点图片（png/jpg/svg/pdf，支持 scale）
 
-**Live 通道（figma-edit-mcp 代理，60 个）**
+**Live 通道（figma-edit-mcp 代理，64 个）**
 - `channel_join` — 一般无需手动，broker 自动管理持久化频道；换频道直接再调一次 `channel_join` 即可
 - `page_info` / `node_info` — 读当前打开的文件（写操作前先 discover）
 - `find_nodes` — **按属性谓词筛选节点**：扁平返回匹配节点（id/name/type/depth/path/bbox + properties），支持 `filter`（与 `node_info.filter` 同形：`{type:[...], layoutMode:[...], <点号属性路径>:[...]}`，键间 AND、值内 OR，如 `{type:["TEXT"], "lineHeight.unit":["PIXELS"]}`）、`lineHeight.unit`、`minHeight`、`fontName.family` 等点号路径谓词（eq/ne/in/notIn/exists/missing/gt/gte/lt/lte/contains/regex，exists/missing 将 null/undefined 视为不存在）、`types`、`maxDepth`、`maxNodes` 预算与 `limit`/`offset` 分页；遍历中周期性让步不阻塞插件队列，属于只读缓存工具
@@ -194,18 +194,22 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 - `node_set_constraints` — 经典布局约束（非自动布局子节点的 horizontal/vertical：MIN/CENTER/MAX/STRETCH/SCALE），自动布局子节点请用 `node_set_auto_layout`
 - `selection_get` — 读取当前页选中节点（id/name/type/bbox），只读缓存工具，便于“对用户当前选中节点操作”
 - `page_manage` — 页面新建/重命名/排序/删除（`create`/`rename`/`move`/`delete`，拒绝删除最后一页；删除为破坏性操作）
+- `node_reorder` — 同级图层 z-order 调整：`front`/`back`/`forward`/`backward`/`index`
+- `node_boolean_op` — 同级节点布尔运算：`UNION`/`SUBTRACT`/`INTERSECT`/`EXCLUDE`（生成 BOOLEAN_OPERATION 节点，操作数嵌套其中）
+- `node_set_properties` — 杂项图层属性：`opacity`、`blendMode`、`clipsContent`、`isMask`、`cornerSmoothing`
+- `list_fonts` — 查询可用字体（按 family/style 过滤、分组返回），只读缓存工具
 - `batch_execute` — **批量执行**：一次调用传 ops 数组（≤200 项），broker 内串行执行并逐项返回结果；写大量节点时优先用它替代循环单调
 - `channel_list` / `channel_use` — broker 本地工具：查看已加入频道池（含文档名映射与本会话绑定）/ 把本会话绑定到某频道
 - `update_status` — broker 本地工具：查询是否有新版本（读启动缓存；`refresh:true` 现场重查）
 
-工具总数 66：2 REST + 60 live + `batch_execute` + 3 broker 本地（`channel_list` / `channel_use` / `update_status`）。完整清单可用 MCP 客户端 `tools/list` 查看。
+工具总数 70：2 REST + 64 live + `batch_execute` + 3 broker 本地（`channel_list` / `channel_use` / `update_status`）。完整清单可用 MCP 客户端 `tools/list` 查看。
 
 ## 路由
 
 不存在自动降级，两个通道各走各的：
 
 - REST 通道的两个工具（`get_design_context` / `download_images`）永远走无头 REST，按 URL/fileKey 定位节点，不依赖当前打开的画布
-- Live 通道的 60 个工具永远操作当前打开的文件，是否传 URL/fileKey 都不影响通道选择；`channel_list` / `channel_use` / `update_status` 与 `batch_execute` 不经 Figma 链路，由 broker 本地处理
+- Live 通道的 64 个工具永远操作当前打开的文件，是否传 URL/fileKey 都不影响通道选择；`channel_list` / `channel_use` / `update_status` 与 `batch_execute` 不经 Figma 链路，由 broker 本地处理
 - 写操作仅 live 通道（Figma REST API 本身不支持写）；REST 收到写需求时请改用 live 工具
 - Live 未连接 → live 工具（含读操作）返回 `LIVE_NOT_CONNECTED` 及修复提示，REST 工具不受影响
 - 未配 `FIGMA_API_KEY` → REST 工具返回 `REST_NOT_CONFIGURED`，live 不受影响
@@ -219,7 +223,7 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 首个会话首次 live 调用
   ├─ 按需拉起 broker（抢占 3056 端口，全机唯一）
   ├─ broker spawn --fe-child=socket → WS 桥 (:3055)
-  ├─ broker spawn --fe-child=server → MCP child 经 WS 重试连接 → 枚举 60 个工具（+ 3 个 broker 本地工具）
+  ├─ broker spawn --fe-child=server → MCP child 经 WS 重试连接 → 枚举 64 个工具（+ 3 个 broker 本地工具）
   └─ 读取 channel.json 的频道池 → 默认频道与池内频道逐个自动 channel_join（插件在线的接回）
         ├─ 成功 → 全程无感
         └─ 失败（码已轮换）→ 等人工 join 一次，成功后重新持久化
@@ -265,7 +269,7 @@ Release 工作流（发布正文优先用 `release-notes/<tag>.md`，无则 `--g
 定制清单 `pnpm run customizations`（升级 runbook 见本地 .omc/UPSTREAM-UPGRADE.md）。
 
 **自维护组件**：figma-edit-mcp server 端源码已并入主工程，按职责分布在 `src/bridge/`（插件桥进程对）、
-`src/tools/`（60 工具 schema）、`src/protocol/`（频道协议）（上游基线 2.3.3，MIT，LICENSE 在仓库根；
+`src/tools/`（64 工具 schema）、`src/protocol/`（频道协议）（上游基线 2.3.3，MIT，LICENSE 在仓库根；
 定制以 `// figma-mcp-server 定制` 标记，清单 `pnpm run customizations` 生成
 `scripts/CUSTOMIZATIONS.md` 并受 CI 护栏保护；升级 runbook 见本地 `.omc/UPSTREAM-UPGRADE.md`）。
 子进程代码由 `scripts/bundle.mjs` 一并打进 broker.mjs，broker 以 `--fe-child=server|socket` spawn

@@ -52,6 +52,10 @@ import { getViewport, setViewport } from '../handlers/viewportHandlers.js';
 import { setNodeConstraints } from '../handlers/constraintHandlers.js';
 import { getSelection } from '../handlers/selectionHandlers.js';
 import { managePage } from '../handlers/pageHandlers.js';
+import { reorderNode } from '../handlers/reorderHandler.js';
+import { booleanOp } from '../handlers/booleanHandler.js';
+import { setNodeProperties } from '../handlers/propertyHandlers.js';
+import { listFonts } from '../handlers/fontHandlers.js';
 import { parseNodeIdFromUrl } from '../utils/scopeLink.js';
 
 
@@ -571,6 +575,49 @@ async function handleCommand(command: any, params: any) {
         case "node_ungroup":
             await validateSingleNodeWrite(params, { checkScopeRoot: true, checkLocked: true, instanceCheckVerb: "ungrouped" });
             return await ungroupNodes(params);
+
+        // figma-mcp-server 定制：node_reorder 同级 z-order 调整
+        case "node_reorder":
+            await validateSingleNodeWrite(params, { checkLocked: true, instanceCheckVerb: "reordered" });
+            return await reorderNode(params);
+
+        // figma-mcp-server 定制：node_boolean_op 同级节点布尔运算
+        case "node_boolean_op": {
+            if (!state.allowEditNode) throw new Error(ERRORS.READ_ONLY_MODE);
+            if (!params || !Array.isArray(params.nodes)) throw new Error("Missing or Invalid nodes parameter");
+            if (!state.scopeRootId) throw new Error(formatScopeError(ERRORS.OUTSIDE_SCOPE));
+            const boolScopeRoot = await figma.getNodeByIdAsync(state.scopeRootId);
+            if (!boolScopeRoot) {
+                throw new Error(`${ERRORS.SCOPE_DELETED} (Missing Scope Node ID: ${state.scopeRootId})`);
+            }
+            const strictBool = params.strictNames !== false;
+            const firstBoolNode = await figma.getNodeByIdAsync(params.nodes[0] && params.nodes[0].nodeId);
+            if (!firstBoolNode) throw new Error(`Node ${params.nodes[0] && params.nodes[0].nodeId} not found`);
+            for (const item of params.nodes) {
+                const node = await figma.getNodeByIdAsync(item && item.nodeId);
+                if (!node) throw new Error(`Node ${item && item.nodeId} not found`);
+                if (!checkScopeAccessRef(node, boolScopeRoot)) throw new Error(formatScopeError(ERRORS.OUTSIDE_SCOPE));
+                if (strictBool && node.name !== item.nodeName) throw new Error(ERRORS.NAME_MISMATCH);
+                assertNotLocked(node);
+                assertNotInstanceInterior(node, "combined");
+                if (!params.parentId && firstBoolNode && node.parent !== firstBoolNode.parent) {
+                    throw new Error(`All nodes must share the same parent (node '${node.name}' does not)`);
+                }
+            }
+            if (params.parentId) {
+                await validateParentWrite(params, { checkLocked: true, instanceCheckVerb: "combined into" });
+            }
+            return await booleanOp(params);
+        }
+
+        // figma-mcp-server 定制：node_set_properties 杂项图层属性
+        case "node_set_properties":
+            await validateSingleNodeWrite(params, { checkLocked: true });
+            return await setNodeProperties(params);
+
+        // figma-mcp-server 定制：list_fonts 可用字体查询（只读）
+        case "list_fonts":
+            return await listFonts(params);
 
         case "node_flatten":
             await validateSingleNodeWrite(params, { checkScopeRoot: true, checkLocked: true, instanceCheckVerb: "flattened" });

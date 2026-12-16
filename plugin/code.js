@@ -9725,6 +9725,229 @@ Processing annotation ${i + 1}/${annotations.length}:`,
     }
   }
 
+  // plugin/handlers/reorderHandler.ts
+  async function reorderNode(params) {
+    const { nodeId, position, index } = params || {};
+    if (!nodeId) throw new Error("Missing nodeId parameter");
+    const node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) throw new Error(`Node not found with ID: ${nodeId}`);
+    const parent = node.parent;
+    if (!parent || !("children" in parent) || !("insertChild" in parent)) {
+      throw new Error(`node_reorder: '${node.name}' has no parent container that supports ordering`);
+    }
+    const children = parent.children;
+    const currentIndex = children.indexOf(node);
+    if (currentIndex < 0) {
+      throw new Error(`node_reorder: '${node.name}' is no longer a child of its parent`);
+    }
+    const lastIndex = children.length - 1;
+    let targetIndex;
+    if (position === "front") targetIndex = lastIndex;
+    else if (position === "back") targetIndex = 0;
+    else if (position === "forward") targetIndex = Math.min(lastIndex, currentIndex + 1);
+    else if (position === "backward") targetIndex = Math.max(0, currentIndex - 1);
+    else if (position === "index") {
+      if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index > lastIndex) {
+        throw new Error(`Invalid index: expected an integer between 0 and ${lastIndex}`);
+      }
+      targetIndex = index;
+    } else {
+      throw new Error(`Invalid position: expected one of front, back, forward, backward, index (got '${position}')`);
+    }
+    if (targetIndex === currentIndex) {
+      return { success: true, id: node.id, name: node.name, type: node.type, parentId: parent.id, previousIndex: currentIndex, index: currentIndex, childCount: children.length, changed: false };
+    }
+    const insertIndex = targetIndex > currentIndex ? targetIndex + 1 : targetIndex;
+    parent.insertChild(Math.min(insertIndex, children.length), node);
+    const actualIndex = parent.children.indexOf(node);
+    return {
+      success: true,
+      id: node.id,
+      name: node.name,
+      type: node.type,
+      parentId: parent.id,
+      previousIndex: currentIndex,
+      index: actualIndex,
+      childCount: parent.children.length,
+      changed: actualIndex !== currentIndex
+    };
+  }
+
+  // plugin/handlers/booleanHandler.ts
+  async function booleanOp(params) {
+    const { nodes, operation, name, parentId, index } = params || {};
+    if (!Array.isArray(nodes) || nodes.length < 2) {
+      throw new Error("At least 2 nodes are required for a boolean operation");
+    }
+    const ops = ["UNION", "SUBTRACT", "INTERSECT", "EXCLUDE"];
+    const op = String(operation || "").toUpperCase();
+    if (ops.indexOf(op) === -1) {
+      throw new Error(`Invalid operation: expected one of ${ops.join(", ")}`);
+    }
+    const resolved = [];
+    for (const item of nodes) {
+      const id = typeof item === "string" ? item : item && item.nodeId;
+      const node = await figma.getNodeByIdAsync(id);
+      if (!node) throw new Error(`Node not found with ID: ${id}`);
+      if (node.type === "PAGE" || node.type === "DOCUMENT") {
+        throw new Error(`Cannot apply boolean operation to node type ${node.type}`);
+      }
+      resolved.push(node);
+    }
+    let parent;
+    let insertIndex;
+    if (parentId) {
+      parent = await figma.getNodeByIdAsync(parentId);
+      if (!parent) throw new Error(`Parent not found with ID: ${parentId}`);
+      if (!("children" in parent) || !("insertChild" in parent)) {
+        throw new Error(`Parent node cannot have children (type: ${parent.type})`);
+      }
+      insertIndex = typeof index === "number" ? index : parent.children.length;
+    } else {
+      parent = resolved[0].parent;
+      if (!parent) throw new Error(`Node '${resolved[0].name}' has no parent to place the boolean result in`);
+      for (const n of resolved) {
+        if (n.parent !== parent) {
+          throw new Error(`All nodes must share the same parent (node '${n.name}' does not); reparent them first with node_insert_child or pass parentId`);
+        }
+      }
+      const indices = resolved.map((n) => parent.children.indexOf(n));
+      insertIndex = Math.min(...indices);
+    }
+    let result;
+    if (op === "UNION") result = figma.union(resolved, parent, insertIndex);
+    else if (op === "SUBTRACT") result = figma.subtract(resolved, parent, insertIndex);
+    else if (op === "INTERSECT") result = figma.intersect(resolved, parent, insertIndex);
+    else result = figma.exclude(resolved, parent, insertIndex);
+    if (typeof name === "string" && name.length > 0) result.name = name;
+    return {
+      id: result.id,
+      name: result.name,
+      type: result.type,
+      operation: result.booleanOperation,
+      parentId: result.parent ? result.parent.id : null,
+      childCount: result.children.length
+    };
+  }
+
+  // plugin/handlers/propertyHandlers.ts
+  var BLEND_MODES = [
+    "PASS_THROUGH",
+    "NORMAL",
+    "DARKEN",
+    "MULTIPLY",
+    "LINEAR_BURN",
+    "COLOR_BURN",
+    "LIGHTEN",
+    "SCREEN",
+    "LINEAR_DODGE",
+    "COLOR_DODGE",
+    "OVERLAY",
+    "SOFT_LIGHT",
+    "HARD_LIGHT",
+    "DIFFERENCE",
+    "EXCLUSION",
+    "HUE",
+    "SATURATION",
+    "COLOR",
+    "LUMINOSITY"
+  ];
+  async function setNodeProperties(params) {
+    const { nodeId, opacity, blendMode, clipsContent, isMask, cornerSmoothing } = params || {};
+    if (!nodeId) throw new Error("Missing nodeId parameter");
+    const node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) throw new Error(`Node with ID ${nodeId} not found`);
+    const anyNode = node;
+    if (opacity !== void 0) {
+      if (typeof opacity !== "number" || !isFinite(opacity) || opacity < 0 || opacity > 1) {
+        throw new Error("Invalid opacity: expected a number between 0 and 1");
+      }
+    }
+    if (blendMode !== void 0 && BLEND_MODES.indexOf(blendMode) === -1) {
+      throw new Error("Invalid blendMode value");
+    }
+    if (clipsContent !== void 0 && typeof clipsContent !== "boolean") {
+      throw new Error("Invalid clipsContent: expected a boolean");
+    }
+    if (isMask !== void 0 && typeof isMask !== "boolean") {
+      throw new Error("Invalid isMask: expected a boolean");
+    }
+    if (cornerSmoothing !== void 0) {
+      if (typeof cornerSmoothing !== "number" || !isFinite(cornerSmoothing) || cornerSmoothing < 0 || cornerSmoothing > 1) {
+        throw new Error("Invalid cornerSmoothing: expected a number between 0 and 1");
+      }
+    }
+    if (opacity !== void 0 && !("opacity" in anyNode)) throw new Error(`Node type ${node.type} does not support 'opacity'`);
+    if (blendMode !== void 0 && !("blendMode" in anyNode)) throw new Error(`Node type ${node.type} does not support 'blendMode'`);
+    if (clipsContent !== void 0 && !("clipsContent" in anyNode)) throw new Error(`Node type ${node.type} does not support 'clipsContent'`);
+    if (isMask !== void 0 && !("isMask" in anyNode)) throw new Error(`Node type ${node.type} does not support 'isMask'`);
+    if (cornerSmoothing !== void 0 && !("cornerSmoothing" in anyNode)) throw new Error(`Node type ${node.type} does not support 'cornerSmoothing'`);
+    const applied = [];
+    if (opacity !== void 0) {
+      anyNode.opacity = opacity;
+      applied.push("opacity");
+    }
+    if (blendMode !== void 0) {
+      anyNode.blendMode = blendMode;
+      applied.push("blendMode");
+    }
+    if (clipsContent !== void 0) {
+      anyNode.clipsContent = clipsContent;
+      applied.push("clipsContent");
+    }
+    if (isMask !== void 0) {
+      anyNode.isMask = isMask;
+      applied.push("isMask");
+    }
+    if (cornerSmoothing !== void 0) {
+      anyNode.cornerSmoothing = cornerSmoothing;
+      applied.push("cornerSmoothing");
+    }
+    if (applied.length === 0) {
+      throw new Error("Missing property: provide at least one of opacity, blendMode, clipsContent, isMask, cornerSmoothing");
+    }
+    const out = { success: true, id: node.id, name: node.name, type: node.type, applied };
+    if (opacity !== void 0) out.opacity = anyNode.opacity;
+    if (blendMode !== void 0) out.blendMode = anyNode.blendMode;
+    if (clipsContent !== void 0) out.clipsContent = anyNode.clipsContent;
+    if (isMask !== void 0) out.isMask = anyNode.isMask;
+    if (cornerSmoothing !== void 0) out.cornerSmoothing = anyNode.cornerSmoothing;
+    return out;
+  }
+
+  // plugin/handlers/fontHandlers.ts
+  async function listFonts(params) {
+    const { family, filter, limit } = params || {};
+    const needle = String(filter || family || "").trim().toLowerCase();
+    let fonts;
+    try {
+      fonts = await figma.listAvailableFontsAsync();
+    } catch (error) {
+      throw new Error(`listAvailableFontsAsync failed: ${error && error.message ? error.message : String(error)}`);
+    }
+    const filtered = needle.length === 0 ? fonts : fonts.filter((f) => {
+      const fn = f && f.fontName ? f.fontName : {};
+      return String(fn.family || "").toLowerCase().indexOf(needle) !== -1 || String(fn.style || "").toLowerCase().indexOf(needle) !== -1;
+    });
+    const max = typeof limit === "number" && limit > 0 ? Math.floor(limit) : 500;
+    const returned = filtered.slice(0, max);
+    const families = {};
+    for (const f of filtered) {
+      const fn = f.fontName || {};
+      if (!fn.family) continue;
+      if (!families[fn.family]) families[fn.family] = [];
+      families[fn.family].push(fn.style);
+    }
+    return {
+      total: fonts.length,
+      matched: filtered.length,
+      returned: returned.length,
+      truncated: filtered.length > returned.length,
+      fonts: returned.map((f) => ({ family: f.fontName.family, style: f.fontName.style })),
+      families
+    };
+  }
+
   // plugin/utils/scopeLink.ts
   function parseNodeIdFromUrl(url) {
     if (typeof url !== "string") return null;
@@ -10138,6 +10361,45 @@ Processing annotation ${i + 1}/${annotations.length}:`,
       case "node_ungroup":
         await validateSingleNodeWrite(params, { checkScopeRoot: true, checkLocked: true, instanceCheckVerb: "ungrouped" });
         return await ungroupNodes(params);
+      // figma-mcp-server 定制：node_reorder 同级 z-order 调整
+      case "node_reorder":
+        await validateSingleNodeWrite(params, { checkLocked: true, instanceCheckVerb: "reordered" });
+        return await reorderNode(params);
+      // figma-mcp-server 定制：node_boolean_op 同级节点布尔运算
+      case "node_boolean_op": {
+        if (!state.allowEditNode) throw new Error(ERRORS.READ_ONLY_MODE);
+        if (!params || !Array.isArray(params.nodes)) throw new Error("Missing or Invalid nodes parameter");
+        if (!state.scopeRootId) throw new Error(formatScopeError2(ERRORS.OUTSIDE_SCOPE));
+        const boolScopeRoot = await figma.getNodeByIdAsync(state.scopeRootId);
+        if (!boolScopeRoot) {
+          throw new Error(`${ERRORS.SCOPE_DELETED} (Missing Scope Node ID: ${state.scopeRootId})`);
+        }
+        const strictBool = params.strictNames !== false;
+        const firstBoolNode = await figma.getNodeByIdAsync(params.nodes[0] && params.nodes[0].nodeId);
+        if (!firstBoolNode) throw new Error(`Node ${params.nodes[0] && params.nodes[0].nodeId} not found`);
+        for (const item of params.nodes) {
+          const node = await figma.getNodeByIdAsync(item && item.nodeId);
+          if (!node) throw new Error(`Node ${item && item.nodeId} not found`);
+          if (!checkScopeAccessRef(node, boolScopeRoot)) throw new Error(formatScopeError2(ERRORS.OUTSIDE_SCOPE));
+          if (strictBool && node.name !== item.nodeName) throw new Error(ERRORS.NAME_MISMATCH);
+          assertNotLocked(node);
+          assertNotInstanceInterior(node, "combined");
+          if (!params.parentId && firstBoolNode && node.parent !== firstBoolNode.parent) {
+            throw new Error(`All nodes must share the same parent (node '${node.name}' does not)`);
+          }
+        }
+        if (params.parentId) {
+          await validateParentWrite(params, { checkLocked: true, instanceCheckVerb: "combined into" });
+        }
+        return await booleanOp(params);
+      }
+      // figma-mcp-server 定制：node_set_properties 杂项图层属性
+      case "node_set_properties":
+        await validateSingleNodeWrite(params, { checkLocked: true });
+        return await setNodeProperties(params);
+      // figma-mcp-server 定制：list_fonts 可用字体查询（只读）
+      case "list_fonts":
+        return await listFonts(params);
       case "node_flatten":
         await validateSingleNodeWrite(params, { checkScopeRoot: true, checkLocked: true, instanceCheckVerb: "flattened" });
         return await flattenNode(params);
