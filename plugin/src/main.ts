@@ -43,6 +43,7 @@ import { getVariables, setBoundVariable, handleVariableRequest, deleteVariables 
 import { createStyle, applyStyle, deleteStyle } from '../handlers/styleHandlers.js';
 import { createNodeFromSvg } from '../handlers/vectorHandlers.js';
 import { getConnectPayload } from '../handlers/connectHandlers.js';
+import { getVariableDefs, getScreenshot, getMetadata } from '../handlers/officialCompatHandlers.js';
 import { parseNodeIdFromUrl } from '../utils/scopeLink.js';
 
 
@@ -822,6 +823,13 @@ async function handleCommand(command: any, params: any) {
             return await getComponents(params);
         case "node_export_visual":
             return await exportNodeAsImage(params);
+        // figma-mcp-server 定制：对齐官方 Figma MCP 的三个只读工具
+        case "get_variable_defs":
+            return await getVariableDefs(params || {});
+        case "get_screenshot":
+            return await getScreenshot(params || {});
+        case "get_metadata":
+            return await getMetadata(params || {});
         case "annotation_list":
             return await getAnnotations(params);
         case "instance_get_overrides":

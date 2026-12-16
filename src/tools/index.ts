@@ -5,6 +5,7 @@ import { describeThrownForToolBoundary } from "./_error.js";
 import { channelRoutingAls } from "../bridge/client.js";
 import { registerPageTools } from "./page.js";
 import { registerNodeTools } from "./node.js";
+import { registerOfficialCompatTools } from "./officialCompat.js";
 import { registerCreateTools } from "./create.js";
 import { registerStyleTools } from "./style.js";
 import { registerTextTools } from "./text.js";
@@ -423,6 +424,7 @@ export function registerAllTools(server: McpServer) {
     const strict = withStrictInputSchemas(server);
     registerPageTools(strict);
     registerNodeTools(strict);
+    registerOfficialCompatTools(strict);
     registerCreateTools(strict);
     registerStyleTools(strict);
     registerTextTools(strict);

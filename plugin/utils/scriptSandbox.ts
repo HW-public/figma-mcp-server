@@ -559,17 +559,55 @@ function guardNodeMethod(state: FacadeState, api: any, prop: string, rawArgs: an
     return false;
 }
 
+function getHostOwnKeys(api: any, kind: HostKind): string[] {
+    if (kind === "annotationCategory") {
+        try { return Object.keys(api); } catch { return [...ANNOTATION_CATEGORY_PROPS]; }
+    }
+    const keys = new Set<string>();
+    try {
+        for (const key of Object.keys(api)) keys.add(key);
+    } catch { /* fall through */ }
+    // Figma 宿主对象的属性（fills/name/type 等）大多挂在原型链上，Object.keys(api) 只能拿到少量自有键；
+    // 合并原型链属性名并过滤方法，让脚本可以枚举节点/样式/变量的数据属性。
+    try {
+        let obj = Object.getPrototypeOf(api);
+        while (obj && obj !== Object.prototype) {
+            for (const key of Object.getOwnPropertyNames(obj)) {
+                if (key === "constructor" || key === "__proto__" || keys.has(key)) continue;
+                let val: any;
+                try { val = api[key]; } catch { continue; }
+                if (typeof val !== "function") keys.add(key);
+            }
+            obj = Object.getPrototypeOf(obj);
+        }
+    } catch { /* ignore */ }
+    keys.delete("then");
+    keys.delete("__proto__");
+    return [...keys];
+}
+
 /**
  * Wraps Figma host objects (nodes/styles/variables/annotations/images) in a Proxy:
  * only whitelisted read methods run unconditionally; mutating methods and
  * property writes run only when the matching plugin permission is enabled.
  */
 function createHostProxy(api: any, kind: HostKind, state: FacadeState) {
+    let ownKeysCache: string[] | null = null;
+    const ownKeys = () => {
+        if (!ownKeysCache) ownKeysCache = getHostOwnKeys(api, kind);
+        return ownKeysCache;
+    };
+    const hasProp = (prop: string | symbol): boolean => {
+        if (typeof prop === "symbol") return false;
+        if (prop === "then" || prop === "__proto__") return false;
+        if (kind === "annotationCategory") return ANNOTATION_CATEGORY_PROPS.has(prop);
+        try { return prop in api; } catch { return false; }
+    };
     // 注意：Proxy 的 target 必须是可扩展的空对象。Figma 沙箱里的宿主对象是冻结的，
     // 若直接以它为 target，get 陷阱返回包装函数会违反 Proxy 不变量
     // （不可配置且不可写的数据属性必须返回原值）而抛 "proxy: inconsistent get"。
     const proxy: any = new Proxy({}, {
-        get(_target: any, prop: string | symbol) {
+        get(_t: any, prop: string | symbol) {
             if (typeof prop === "symbol") return undefined;
             if (prop === "then") return undefined;
             const value = api[prop];
@@ -598,23 +636,23 @@ function createHostProxy(api: any, kind: HostKind, state: FacadeState) {
                     };
                 }
 
-                if (kind === "node") {
-                    if (!guardNodeMethod(state, api, prop)) {
-                        throw denied(`cannot call method '${prop}' on node '${api.name ?? api.id ?? ""}'.`);
-                    }
-                } else if (kind === "variable" && VARIABLE_WRITE_METHODS.has(prop)) {
-                    assertVariableWrite(state, api);
-                } else if (kind === "collection" && COLLECTION_WRITE_METHODS.has(prop)) {
-                    assertVariableWrite(state, api);
-                } else if (kind === "style" && STYLE_WRITE_METHODS.has(prop)) {
-                    assertStyleWrite(state, api);
-                } else if (kind === "annotationCategory" && ANNOTATION_CATEGORY_WRITE_METHODS.has(prop)) {
-                    assertDocumentEditAllowed(state, "modify annotation categories");
-                } else {
-                    throw denied(`cannot call method '${prop}' on ${kind} '${api.name ?? api.id ?? ""}'.`);
-                }
+                // 权限校验延迟到调用时执行，使 typeof / Object.keys / 展开等反射操作可用。
                 return (...args: any[]) => {
-                    if (kind === "node") guardNodeMethod(state, api, prop, args);
+                    if (kind === "node") {
+                        if (!guardNodeMethod(state, api, prop, args)) {
+                            throw denied(`cannot call method '${prop}' on node '${api.name ?? api.id ?? ""}'.`);
+                        }
+                    } else if (kind === "variable" && VARIABLE_WRITE_METHODS.has(prop)) {
+                        assertVariableWrite(state, api);
+                    } else if (kind === "collection" && COLLECTION_WRITE_METHODS.has(prop)) {
+                        assertVariableWrite(state, api);
+                    } else if (kind === "style" && STYLE_WRITE_METHODS.has(prop)) {
+                        assertStyleWrite(state, api);
+                    } else if (kind === "annotationCategory" && ANNOTATION_CATEGORY_WRITE_METHODS.has(prop)) {
+                        assertDocumentEditAllowed(state, "modify annotation categories");
+                    } else {
+                        throw denied(`cannot call method '${prop}' on ${kind} '${api.name ?? api.id ?? ""}'.`);
+                    }
                     const out = value.apply(api, args.map(unwrapHostArg));
                     if (isThenable(out)) return out.then((v: any) => state.wrap(v));
                     return state.wrap(out);
@@ -627,6 +665,20 @@ function createHostProxy(api: any, kind: HostKind, state: FacadeState) {
                 return state.wrap(value);
             }
             return state.wrap(value);
+        },
+        has(_t: any, prop: string | symbol) {
+            return hasProp(prop);
+        },
+        ownKeys() {
+            return ownKeys();
+        },
+        getOwnPropertyDescriptor(_t: any, prop: string | symbol) {
+            if (!hasProp(prop)) return undefined;
+            return {
+                configurable: true,
+                enumerable: true,
+                get: () => proxy[prop],
+            };
         },
         set(_target: any, prop: string | symbol, newValue: any) {
             if (typeof prop === "symbol" || READONLY_PROPERTY_KEYS.has(prop)) {

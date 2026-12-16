@@ -2015,10 +2015,58 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
     }
     return false;
   }
+  function getHostOwnKeys(api, kind) {
+    if (kind === "annotationCategory") {
+      try {
+        return Object.keys(api);
+      } catch (e) {
+        return [...ANNOTATION_CATEGORY_PROPS];
+      }
+    }
+    const keys = /* @__PURE__ */ new Set();
+    try {
+      for (const key of Object.keys(api)) keys.add(key);
+    } catch (e) {
+    }
+    try {
+      let obj = Object.getPrototypeOf(api);
+      while (obj && obj !== Object.prototype) {
+        for (const key of Object.getOwnPropertyNames(obj)) {
+          if (key === "constructor" || key === "__proto__" || keys.has(key)) continue;
+          let val;
+          try {
+            val = api[key];
+          } catch (e) {
+            continue;
+          }
+          if (typeof val !== "function") keys.add(key);
+        }
+        obj = Object.getPrototypeOf(obj);
+      }
+    } catch (e) {
+    }
+    keys.delete("then");
+    keys.delete("__proto__");
+    return [...keys];
+  }
   function createHostProxy(api, kind, state2) {
+    let ownKeysCache = null;
+    const ownKeys = () => {
+      if (!ownKeysCache) ownKeysCache = getHostOwnKeys(api, kind);
+      return ownKeysCache;
+    };
+    const hasProp = (prop) => {
+      if (typeof prop === "symbol") return false;
+      if (prop === "then" || prop === "__proto__") return false;
+      if (kind === "annotationCategory") return ANNOTATION_CATEGORY_PROPS.has(prop);
+      try {
+        return prop in api;
+      } catch (e) {
+        return false;
+      }
+    };
     const proxy = new Proxy({}, {
-      get(_target, prop) {
-        var _a, _b, _c, _d;
+      get(_t, prop) {
         if (typeof prop === "symbol") return void 0;
         if (prop === "then") return void 0;
         const value = api[prop];
@@ -2042,23 +2090,23 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
               return state2.wrap(out);
             };
           }
-          if (kind === "node") {
-            if (!guardNodeMethod(state2, api, prop)) {
-              throw denied(`cannot call method '${prop}' on node '${(_b = (_a = api.name) != null ? _a : api.id) != null ? _b : ""}'.`);
-            }
-          } else if (kind === "variable" && VARIABLE_WRITE_METHODS.has(prop)) {
-            assertVariableWrite(state2, api);
-          } else if (kind === "collection" && COLLECTION_WRITE_METHODS.has(prop)) {
-            assertVariableWrite(state2, api);
-          } else if (kind === "style" && STYLE_WRITE_METHODS.has(prop)) {
-            assertStyleWrite(state2, api);
-          } else if (kind === "annotationCategory" && ANNOTATION_CATEGORY_WRITE_METHODS.has(prop)) {
-            assertDocumentEditAllowed(state2, "modify annotation categories");
-          } else {
-            throw denied(`cannot call method '${prop}' on ${kind} '${(_d = (_c = api.name) != null ? _c : api.id) != null ? _d : ""}'.`);
-          }
           return (...args) => {
-            if (kind === "node") guardNodeMethod(state2, api, prop, args);
+            var _a, _b, _c, _d;
+            if (kind === "node") {
+              if (!guardNodeMethod(state2, api, prop, args)) {
+                throw denied(`cannot call method '${prop}' on node '${(_b = (_a = api.name) != null ? _a : api.id) != null ? _b : ""}'.`);
+              }
+            } else if (kind === "variable" && VARIABLE_WRITE_METHODS.has(prop)) {
+              assertVariableWrite(state2, api);
+            } else if (kind === "collection" && COLLECTION_WRITE_METHODS.has(prop)) {
+              assertVariableWrite(state2, api);
+            } else if (kind === "style" && STYLE_WRITE_METHODS.has(prop)) {
+              assertStyleWrite(state2, api);
+            } else if (kind === "annotationCategory" && ANNOTATION_CATEGORY_WRITE_METHODS.has(prop)) {
+              assertDocumentEditAllowed(state2, "modify annotation categories");
+            } else {
+              throw denied(`cannot call method '${prop}' on ${kind} '${(_d = (_c = api.name) != null ? _c : api.id) != null ? _d : ""}'.`);
+            }
             const out = value.apply(api, args.map(unwrapHostArg));
             if (isThenable(out)) return out.then((v) => state2.wrap(v));
             return state2.wrap(out);
@@ -2071,6 +2119,20 @@ Nothing was deleted. Read each listed consumer's current state with node_info (n
           return state2.wrap(value);
         }
         return state2.wrap(value);
+      },
+      has(_t, prop) {
+        return hasProp(prop);
+      },
+      ownKeys() {
+        return ownKeys();
+      },
+      getOwnPropertyDescriptor(_t, prop) {
+        if (!hasProp(prop)) return void 0;
+        return {
+          configurable: true,
+          enumerable: true,
+          get: () => proxy[prop]
+        };
       },
       set(_target, prop, newValue) {
         if (typeof prop === "symbol" || READONLY_PROPERTY_KEYS.has(prop)) {
@@ -8079,6 +8141,301 @@ Processing annotation ${i + 1}/${annotations.length}:`,
     }
   }
 
+  // plugin/handlers/officialCompatHandlers.ts
+  async function resolveTargetNodes(params, pageLoads) {
+    const ids = [];
+    const pushId = (id) => {
+      if (typeof id !== "string") return;
+      const trimmed = id.trim();
+      if (trimmed.length > 0 && ids.indexOf(trimmed) === -1) ids.push(trimmed);
+    };
+    pushId(params == null ? void 0 : params.nodeId);
+    if (Array.isArray(params == null ? void 0 : params.nodeIds)) {
+      for (const id of params.nodeIds) pushId(id);
+    }
+    if (ids.length === 0 && figma.currentPage) {
+      ids.push(figma.currentPage.id);
+    }
+    const nodes = [];
+    const missingNodeIds = [];
+    const pageFailedNodes = [];
+    for (const id of ids) {
+      let node;
+      try {
+        node = await figma.getNodeByIdAsync(id);
+      } catch (e) {
+        missingNodeIds.push(id);
+        continue;
+      }
+      if (!node) {
+        missingNodeIds.push(id);
+        continue;
+      }
+      const containingPage = getContainingPageNode(node);
+      if (containingPage) {
+        const loaded = await pageLoads.load(containingPage);
+        if (!loaded.ok) {
+          pageFailedNodes.push({ nodeId: id, pageId: containingPage.id, error: loaded.error });
+          continue;
+        }
+      }
+      nodes.push(node);
+    }
+    return { nodes, missingNodeIds, pageFailedNodes };
+  }
+  function roundNumber(value, digits = 3) {
+    if (typeof value !== "number" || !isFinite(value)) return value;
+    const factor = Math.pow(10, digits);
+    return Math.round(value * factor) / factor;
+  }
+  function resolveValueForMode(variable, modeId, variableCache, seen) {
+    const valuesByMode = variable.valuesByMode && typeof variable.valuesByMode === "object" ? variable.valuesByMode : {};
+    const raw = valuesByMode[modeId];
+    if (raw === void 0) return Promise.resolve(void 0);
+    if (raw && typeof raw === "object" && raw.type === "VARIABLE_ALIAS" && typeof raw.id === "string") {
+      if (seen.has(raw.id)) return Promise.resolve({ type: "VARIABLE_ALIAS", id: raw.id });
+      let pending = variableCache.get(raw.id);
+      if (!pending) {
+        pending = figma.variables.getVariableByIdAsync(raw.id).catch(() => null);
+        variableCache.set(raw.id, pending);
+      }
+      return pending.then((target) => {
+        if (!target) return { type: "VARIABLE_ALIAS", id: raw.id };
+        const nextSeen = new Set(seen);
+        nextSeen.add(raw.id);
+        const targetModes = target.valuesByMode && typeof target.valuesByMode === "object" ? target.valuesByMode : {};
+        const aliasMode = modeId in targetModes ? modeId : Object.keys(targetModes)[0];
+        return resolveValueForMode(target, aliasMode, variableCache, nextSeen).then((resolved) => ({
+          type: "VARIABLE_ALIAS",
+          id: raw.id,
+          name: target.name,
+          resolved: resolved === void 0 ? null : resolved
+        }));
+      });
+    }
+    return Promise.resolve(raw);
+  }
+  function collectNodeVariableRefs(node, refs) {
+    const push = (variableId, binding) => {
+      if (!variableId || typeof variableId !== "string") return;
+      const list = refs.get(variableId) || [];
+      list.push(binding);
+      refs.set(variableId, list);
+    };
+    const visitBinding = (binding, field) => {
+      if (!binding) return;
+      if (Array.isArray(binding)) {
+        binding.forEach((item, index) => {
+          if (item && typeof item === "object" && typeof item.id === "string") {
+            push(item.id, { field, index });
+          }
+        });
+        return;
+      }
+      if (typeof binding === "object" && typeof binding.id === "string") {
+        push(binding.id, { field });
+      }
+    };
+    const bound = node.boundVariables;
+    if (!bound || typeof bound !== "object") return;
+    for (const key of Object.keys(bound)) {
+      if (key === "componentProperties" && bound[key] && typeof bound[key] === "object") {
+        for (const propName of Object.keys(bound[key])) {
+          visitBinding(bound[key][propName], `componentProperties.${propName}`);
+        }
+        continue;
+      }
+      visitBinding(bound[key], key);
+    }
+  }
+  async function getVariableDefs(params) {
+    var _a, _b;
+    const pageLoads = createPageLoadCoordinator();
+    const targets = await resolveTargetNodes(params, pageLoads);
+    const refs = /* @__PURE__ */ new Map();
+    for (const node of targets.nodes) {
+      if (node.type === "PAGE" || node.type === "DOCUMENT") continue;
+      try {
+        collectNodeVariableRefs(node, refs);
+      } catch (e) {
+      }
+    }
+    const variableCache = /* @__PURE__ */ new Map();
+    const loadVariable = (id) => {
+      let pending = variableCache.get(id);
+      if (!pending) {
+        pending = figma.variables.getVariableByIdAsync(id).catch(() => null);
+        variableCache.set(id, pending);
+      }
+      return pending;
+    };
+    const entries = [];
+    const missingVariableIds = [];
+    for (const [variableId, bindings] of refs.entries()) {
+      const variable = await loadVariable(variableId);
+      if (!variable) {
+        missingVariableIds.push(variableId);
+        continue;
+      }
+      let collection = null;
+      try {
+        collection = await figma.variables.getVariableCollectionByIdAsync(variable.variableCollectionId);
+      } catch (e) {
+      }
+      const valuesByMode = variable.valuesByMode && typeof variable.valuesByMode === "object" ? variable.valuesByMode : {};
+      const modes = [];
+      for (const modeId of Object.keys(valuesByMode)) {
+        const resolved = await resolveValueForMode(variable, modeId, variableCache, /* @__PURE__ */ new Set([variableId]));
+        const modeName = collection && Array.isArray(collection.modes) ? (_b = (_a = collection.modes.find((m) => m.modeId === modeId)) == null ? void 0 : _a.name) != null ? _b : modeId : modeId;
+        modes.push({
+          modeId,
+          modeName,
+          raw: valuesByMode[modeId] === void 0 ? null : valuesByMode[modeId],
+          resolved: resolved === void 0 ? null : resolved
+        });
+      }
+      entries.push({
+        id: variable.id,
+        name: variable.name,
+        key: variable.key,
+        type: variable.resolvedType,
+        description: variable.description,
+        collectionId: variable.variableCollectionId,
+        collectionName: collection ? collection.name : void 0,
+        remote: variable.remote,
+        scopes: variable.scopes,
+        valuesByMode,
+        modes,
+        boundTo: bindings
+      });
+    }
+    return {
+      variables: entries,
+      missingNodeIds: targets.missingNodeIds.length > 0 ? targets.missingNodeIds : void 0,
+      missingVariableIds: missingVariableIds.length > 0 ? missingVariableIds : void 0,
+      pageFailedNodes: targets.pageFailedNodes.length > 0 ? targets.pageFailedNodes : void 0,
+      coverage: pageLoads.coverage()
+    };
+  }
+  async function getScreenshot(params) {
+    var _a, _b, _c;
+    const pageLoads = createPageLoadCoordinator();
+    const targets = await resolveTargetNodes(params, pageLoads);
+    if (targets.nodes.length === 0) {
+      if ((_a = targets.pageFailedNodes[0]) == null ? void 0 : _a.error) throw targets.pageFailedNodes[0].error;
+      throw new Error(`Node not found with ID: ${(_c = (_b = targets.missingNodeIds[0]) != null ? _b : params == null ? void 0 : params.nodeId) != null ? _c : ""}`);
+    }
+    const node = targets.nodes[0];
+    if (!("exportAsync" in node)) {
+      throw new Error(`Node does not support exporting: ${node.id}`);
+    }
+    const rawScale = typeof (params == null ? void 0 : params.scale) === "number" ? params.scale : 1;
+    const scale = Math.max(0.1, Math.min(4, rawScale));
+    const bytes = await node.exportAsync({
+      format: "PNG",
+      constraint: { type: "SCALE", value: scale }
+    });
+    const width = node.width;
+    const height = node.height;
+    return {
+      nodeId: node.id,
+      nodeName: node.name,
+      nodeType: node.type,
+      format: "PNG",
+      scale,
+      mimeType: "image/png",
+      width: typeof width === "number" ? Math.round(width * scale) : void 0,
+      height: typeof height === "number" ? Math.round(height * scale) : void 0,
+      imageData: customBase64Encode(bytes),
+      missingNodeIds: targets.missingNodeIds.length > 0 ? targets.missingNodeIds : void 0,
+      coverage: pageLoads.coverage()
+    };
+  }
+  async function getMetadata(params) {
+    const pageLoads = createPageLoadCoordinator();
+    const targets = await resolveTargetNodes(params, pageLoads);
+    const maxDepth = typeof (params == null ? void 0 : params.maxDepth) === "number" && params.maxDepth >= 0 ? Math.floor(params.maxDepth) : 1;
+    const rawMaxNodes = typeof (params == null ? void 0 : params.maxNodes) === "number" && params.maxNodes >= 1 ? Math.floor(params.maxNodes) : 500;
+    const maxNodes = Math.max(1, Math.min(5e4, rawMaxNodes));
+    const budget = { visited: 0, truncated: false };
+    const describeNode = (node, depth, includeChildren) => {
+      var _a;
+      const entry = {
+        id: node.id,
+        name: node.name,
+        type: node.type,
+        depth
+      };
+      if (node.type !== "PAGE" && node.type !== "DOCUMENT") {
+        const bbox = node.absoluteBoundingBox;
+        if (bbox && typeof bbox === "object") {
+          entry.x = roundNumber(bbox.x);
+          entry.y = roundNumber(bbox.y);
+          entry.width = roundNumber(bbox.width);
+          entry.height = roundNumber(bbox.height);
+        } else {
+          if (typeof node.x === "number") entry.x = roundNumber(node.x);
+          if (typeof node.y === "number") entry.y = roundNumber(node.y);
+          if (typeof node.width === "number") entry.width = roundNumber(node.width);
+          if (typeof node.height === "number") entry.height = roundNumber(node.height);
+        }
+      }
+      let children = [];
+      try {
+        if ("children" in node && Array.isArray(node.children)) {
+          children = node.children;
+        }
+      } catch (e) {
+      }
+      if (children.length > 0) entry.childCount = children.length;
+      if (!includeChildren) return entry;
+      if (children.length > 0) {
+        const outChildren = [];
+        for (const child of children) {
+          if (budget.visited >= maxNodes) {
+            budget.truncated = true;
+            entry.truncated = true;
+            break;
+          }
+          budget.visited++;
+          try {
+            outChildren.push(describeNode(child, depth + 1, depth + 1 < maxDepth));
+          } catch (error) {
+            outChildren.push({ id: child.id, name: (_a = child.name) != null ? _a : "", type: child.type, error: describeError(error) });
+          }
+        }
+        if (outChildren.length > 0) entry.children = outChildren;
+      }
+      return entry;
+    };
+    const nodes = [];
+    for (const node of targets.nodes) {
+      if (budget.visited >= maxNodes) {
+        budget.truncated = true;
+        break;
+      }
+      budget.visited++;
+      const entry = describeNode(node, 0, maxDepth > 0);
+      try {
+        entry.path = buildPathArray(node);
+        if (node.type !== "DOCUMENT" && maxDepth === 0) {
+          entry.descendantCount = countDescendants(node);
+        }
+      } catch (e) {
+      }
+      nodes.push(entry);
+    }
+    return {
+      nodes,
+      truncated: budget.truncated || void 0,
+      maxDepth,
+      maxNodes,
+      missingNodeIds: targets.missingNodeIds.length > 0 ? targets.missingNodeIds : void 0,
+      pageFailedNodes: targets.pageFailedNodes.length > 0 ? targets.pageFailedNodes : void 0,
+      coverage: pageLoads.coverage()
+    };
+  }
+
   // plugin/utils/scopeLink.ts
   function parseNodeIdFromUrl(url) {
     if (typeof url !== "string") return null;
@@ -8230,969 +8587,7 @@ Processing annotation ${i + 1}/${annotations.length}:`,
     assertNotInstanceParent(parent, "appended to");
   }
   var PLUGIN_VERSION = true ? "1.0.4" : "unknown";
-  figma.showUI(`<!DOCTYPE html>\r
-<html lang="zh-CN">\r
-\r
-<head>\r
-  <meta charset="utf-8" />\r
-  <style>\r
-    :root {\r
-      --bg: #ffffff;\r
-      --text: #1f2328;\r
-      --text-2: #6b7280;\r
-      --text-3: #9ca3af;\r
-      --border: #e5e7eb;\r
-      --fill: #f6f7f8;\r
-      --fill-2: #eef1f4;\r
-      --primary: #18a0fb;\r
-      --primary-hover: #0d8ee0;\r
-      --primary-soft: #eaf5fe;\r
-      --green: #1a7f37;\r
-      --green-bg: #e6f6ec;\r
-      --red: #c0392b;\r
-      --radius: 8px;\r
-    }\r
-\r
-    * { box-sizing: border-box; }\r
-\r
-    body {\r
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",\r
-        "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;\r
-      margin: 0;\r
-      padding: 16px;\r
-      color: var(--text);\r
-      background: var(--bg);\r
-      font-size: 13px;\r
-      line-height: 1.5;\r
-    }\r
-\r
-    .container { position: relative; display: flex; flex-direction: column; gap: 14px; }\r
-\r
-    /* ---- \u72B6\u6001\u6A2A\u5E45 ---- */\r
-    .status {\r
-      display: flex;\r
-      align-items: center;\r
-      gap: 8px;\r
-      padding: 10px 12px;\r
-      border-radius: 10px;\r
-      font-size: 13px;\r
-      font-weight: 600;\r
-      margin: 0;\r
-    }\r
-    .status::before {\r
-      content: "";\r
-      width: 8px; height: 8px;\r
-      border-radius: 50%;\r
-      background: currentColor;\r
-      flex: none;\r
-    }\r
-    .status.connected { background: var(--green-bg); color: var(--green); }\r
-    .status.disconnected { background: var(--fill-2); color: var(--text-2); }\r
-    .status.info { background: var(--primary-soft); color: var(--primary); }\r
-\r
-    /* ---- \u9891\u9053\u5361 ---- */\r
-    .channel-card {\r
-      padding: 12px;\r
-      background: var(--primary-soft);\r
-      border: 1px solid #d6e8fa;\r
-      border-radius: 12px;\r
-    }\r
-    .channel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }\r
-    .channel-title { font-size: 12px; color: var(--text-2); font-weight: 500; }\r
-    .channel-badge {\r
-      padding: 2px 10px; border-radius: 999px;\r
-      font-size: 11px; font-weight: 600;\r
-      background: var(--fill-2); color: var(--text-2);\r
-    }\r
-    .channel-badge.connected { background: #d7f0dd; color: var(--green); }\r
-    .channel-row { display: flex; align-items: stretch; gap: 8px; }\r
-    .channel-code {\r
-      flex: 1;\r
-      display: flex; align-items: center; justify-content: center;\r
-      font-family: Consolas, Menlo, monospace;\r
-      font-size: 20px; font-weight: 700; letter-spacing: 6px;\r
-      color: var(--primary); background: #ffffff;\r
-      border: 1px solid #d6e8fa; border-radius: var(--radius);\r
-      padding: 8px 10px; user-select: all; min-height: 40px;\r
-    }\r
-    .channel-code.empty { color: var(--text-3); font-size: 12px; letter-spacing: 1px; font-weight: 400; }\r
-    .channel-hint { font-size: 11px; color: var(--text-3); margin-top: 8px; }\r
-\r
-    /* ---- \u901A\u7528\u63A7\u4EF6 ---- */\r
-    .section { display: flex; flex-direction: column; gap: 6px; }\r
-    .section > label {\r
-      font-size: 12px; font-weight: 600; color: var(--text);\r
-      display: flex; align-items: baseline; justify-content: space-between;\r
-      margin: 0;\r
-    }\r
-    .label-hint { font-size: 11px; font-weight: 400; color: var(--text-3); }\r
-\r
-    .input-row { display: flex; gap: 8px; align-items: stretch; }\r
-    input[type="text"], input[type="number"], input:not([type]) {\r
-      flex: 1; min-width: 0;\r
-      border: 1px solid var(--border); border-radius: var(--radius);\r
-      padding: 8px 10px; margin: 0;\r
-      font-size: 13px; background: var(--fill); color: var(--text);\r
-      transition: border-color 0.15s, background 0.15s;\r
-    }\r
-    input:focus { outline: none; border-color: var(--primary); background: #ffffff; }\r
-    input:disabled { opacity: 0.6; cursor: not-allowed; }\r
-    input[type="checkbox"] { width: auto; cursor: pointer; accent-color: var(--primary); }\r
-\r
-    button {\r
-      border: none; border-radius: var(--radius);\r
-      padding: 8px 14px; margin: 0;\r
-      font-size: 13px; font-weight: 600;\r
-      cursor: pointer; transition: background-color 0.15s;\r
-      white-space: nowrap;\r
-    }\r
-    button.primary { background: var(--primary); color: #ffffff; }\r
-    button.primary:hover { background: var(--primary-hover); }\r
-    button.primary:disabled { background: #b9dff9; cursor: not-allowed; }\r
-    button.secondary { background: var(--fill-2); color: var(--text); }\r
-    button.secondary:hover { background: #e2e6ea; }\r
-    button:disabled { cursor: not-allowed; opacity: 0.6; }\r
-    button.btn-ghost {\r
-      background: #ffffff; border: 1px solid var(--border); color: var(--text-2);\r
-      padding: 8px 10px;\r
-    }\r
-    button.btn-ghost:hover:not(:disabled) { background: var(--fill); color: var(--text); }\r
-    button svg { pointer-events: none; display: block; }\r
-\r
-    .scope-status { font-size: 11px; display: none; }\r
-\r
-    .check-row { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }\r
-    .check-row label {\r
-      display: flex; align-items: center; gap: 8px;\r
-      font-size: 12px; font-weight: 400; color: var(--text-2);\r
-      cursor: pointer; margin: 0;\r
-    }\r
-\r
-    /* ---- \u8FDB\u5EA6 ---- */\r
-    .progress-panel {\r
-      padding: 10px 12px;\r
-      background: var(--fill); border: 1px solid var(--border); border-radius: 10px;\r
-      display: flex; flex-direction: column; gap: 6px;\r
-    }\r
-    .progress-panel h2 { font-size: 12px; margin: 0; color: var(--text); }\r
-    #progress-message { font-size: 12px; color: var(--text-2); }\r
-    .progress-track { width: 100%; background: var(--fill-2); border-radius: 999px; height: 6px; overflow: hidden; }\r
-    #progress-bar { height: 100%; background: var(--primary); border-radius: 999px; transition: width 0.3s; }\r
-    .progress-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); }\r
-\r
-    /* ---- \u6298\u53E0\u6761 / \u60AC\u6D6E\u94AE / \u6C14\u6CE1 ---- */\r
-    #collapsed-bar {\r
-      display: none; align-items: center; justify-content: space-between;\r
-      padding: 6px 10px; background: var(--fill); border-top: 1px solid var(--border);\r
-      user-select: none;\r
-    }\r
-    #collapsed-bar .bar-title { font-size: 11px; color: var(--text-3); }\r
-    #restore-btn {\r
-      width: 24px; height: 24px; padding: 0;\r
-      background: transparent; border: 1px solid var(--border); border-radius: 6px;\r
-      color: var(--text-3); font-size: 13px; line-height: 1; cursor: pointer;\r
-    }\r
-    #restore-btn:hover { color: var(--text); background: var(--fill-2); }\r
-\r
-    .minimize-fab {\r
-      position: absolute; top: -4px; right: -4px; z-index: 10;\r
-      width: 26px; height: 26px; padding: 0;\r
-      background: var(--fill); border: 1px solid var(--border); border-radius: 8px;\r
-      color: var(--text-3); font-size: 15px; line-height: 1; cursor: pointer;\r
-    }\r
-    .minimize-fab:hover { color: var(--text); background: var(--fill-2); }\r
-\r
-    .toast {\r
-      position: fixed; bottom: 16px; left: 50%;\r
-      transform: translateX(-50%);\r
-      background: #1f2328; color: #ffffff;\r
-      padding: 8px 16px; border-radius: 999px;\r
-      font-size: 12px;\r
-      opacity: 0; transition: opacity 0.3s;\r
-      pointer-events: none; z-index: 1000;\r
-    }\r
-    .toast.show { opacity: 1; }\r
-\r
-    .hidden { display: none !important; }\r
-    body.minimized { padding: 0; overflow: hidden; }\r
-    body.minimized .container { display: none; }\r
-    body.minimized #collapsed-bar {\r
-      display: flex;\r
-      height: 100vh;\r
-      align-items: center;\r
-      gap: 8px;\r
-      padding: 0 10px;\r
-    }\r
-  </style>\r
-</head>\r
-\r
-<body>\r
-  <div class="container">\r
-    <button id="minimize-btn" class="minimize-fab" title="\u6700\u5C0F\u5316\u7A97\u53E3">\u2013</button>\r
-\r
-    <div id="connection-status" class="status disconnected">\u672A\u8FDE\u63A5 MCP \u670D\u52A1</div>\r
-\r
-    <div class="channel-card" id="channel-card">\r
-      <div class="channel-head">\r
-        <span class="channel-title">\u9891\u9053\u7801</span>\r
-        <span class="channel-badge" id="channel-badge">\u672A\u8FDE\u63A5</span>\r
-      </div>\r
-      <div class="channel-row">\r
-        <code class="channel-code empty" id="channel-code">\u8FDE\u63A5\u540E\u663E\u793A</code>\r
-        <button class="btn-ghost" id="btn-copy-channel" title="\u590D\u5236\u9891\u9053\u7801" disabled>\u590D\u5236</button>\r
-      </div>\r
-      <div class="channel-hint">\u9996\u6B21\u8FDE\u63A5\u540E\u56FA\u5B9A\u4E0D\u53D8\uFF0CClaude \u7AEF\u81EA\u52A8\u52A0\u5165</div>\r
-    </div>\r
-\r
-    <div class="section">\r
-      <label for="scope-link">\u7F16\u8F91\u8303\u56F4 <span class="label-hint">\u7559\u7A7A\u4E3A\u53EA\u8BFB\u6A21\u5F0F</span></label>\r
-      <div class="input-row">\r
-        <input type="text" id="scope-link" placeholder="\u7C98\u8D34 Figma \u8282\u70B9\u6216\u753B\u677F\u94FE\u63A5" />\r
-        <button id="btn-copy-link" class="btn-ghost" disabled title="\u590D\u5236\u5F53\u524D\u9009\u4E2D\u9879\u94FE\u63A5">\r
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"\r
-            stroke-linecap="round" stroke-linejoin="round">\r
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>\r
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>\r
-          </svg>\r
-        </button>\r
-      </div>\r
-      <div id="scope-status" class="scope-status"></div>\r
-      <div class="check-row">\r
-        <label><input type="checkbox" id="allow-edit-variable" />\u5141\u8BB8 AI \u4FEE\u6539\u53D8\u91CF</label>\r
-        <label><input type="checkbox" id="allow-edit-style" />\u5141\u8BB8 AI \u4FEE\u6539\u6837\u5F0F</label>\r
-        <label><input type="checkbox" id="allow-use-figma" />\u5141\u8BB8 AI \u6267\u884C\u811A\u672C</label>\r
-      </div>\r
-    </div>\r
-\r
-    <div class="section">\r
-      <label for="port">\u670D\u52A1\u7AEF\u53E3 <span class="label-hint">WebSocket</span></label>\r
-      <div class="input-row">\r
-        <input type="number" id="port" placeholder="3055" value="3055" min="1024" max="65535" />\r
-        <button id="btn-connect" class="primary">\u8FDE\u63A5</button>\r
-      </div>\r
-    </div>\r
-\r
-    <div id="progress-container" class="progress-panel hidden">\r
-      <h2>\u64CD\u4F5C\u8FDB\u5EA6</h2>\r
-      <div id="progress-message">\u65E0\u8FDB\u884C\u4E2D\u7684\u64CD\u4F5C</div>\r
-      <div class="progress-track">\r
-        <div id="progress-bar" style="width: 0%;"></div>\r
-      </div>\r
-      <div class="progress-meta">\r
-        <span id="progress-status">\u672A\u5F00\u59CB</span>\r
-        <span id="progress-percentage">0%</span>\r
-      </div>\r
-    </div>\r
-  </div>\r
-\r
-  <div id="collapsed-bar">\r
-    <span class="bar-title">Figma \u7F16\u8F91\u52A9\u624B</span>\r
-    <button id="restore-btn" title="\u8FD8\u539F\u7A97\u53E3">\u25A1</button>\r
-  </div>\r
-\r
-  <div id="toast" class="toast"></div>\r
-\r
-  <script>\r
-    // WebSocket connection state\r
-    const state = {\r
-      connected: false,\r
-      socket: null,\r
-      serverPort: 3055,\r
-      verifiedNodeId: null,\r
-      verifiedNodeType: null,\r
-      pendingRequests: new Map(),\r
-      channel: null,\r
-      activeRequestId: null,\r
-      pendingScopeRequest: null,\r
-      scopeReadyTimer: null,\r
-      pluginVersion: "unknown",\r
-    };\r
-\r
-    // Bound on the Q11 handshake: plugin main must echo \`scope-ready\` for the\r
-    // pending request within this window. Without a bound, a lost or never-sent\r
-    // acknowledgement leaves the UI at "\u8FDE\u63A5\u4E2D\u2026" forever with no stated\r
-    // recovery (Change 5, P9-F9).\r
-    const SCOPE_READY_TIMEOUT_MS = 5000;\r
-\r
-    function clearPendingScopeRequest() {\r
-      if (state.scopeReadyTimer !== null) {\r
-        clearTimeout(state.scopeReadyTimer);\r
-        state.scopeReadyTimer = null;\r
-      }\r
-      state.pendingScopeRequest = null;\r
-    }\r
-\r
-    // UI Elements\r
-    const portInput = document.getElementById("port");\r
-    const scopeLinkInput = document.getElementById("scope-link");\r
-    const connectButton = document.getElementById("btn-connect");\r
-    const connectionStatus = document.getElementById("connection-status");\r
-\r
-    // Local minimize / restore controls\r
-    document.getElementById("minimize-btn").addEventListener("click", () => {\r
-      document.body.classList.add("minimized");\r
-      parent.postMessage({ pluginMessage: { type: "__ui_minimize" } }, "*");\r
-    });\r
-    document.getElementById("restore-btn").addEventListener("click", () => {\r
-      document.body.classList.remove("minimized");\r
-      parent.postMessage({ pluginMessage: { type: "__ui_restore" } }, "*");\r
-    });\r
-\r
-    // Channel card: request persisted settings (port + stable channel code)\r
-    const channelCodeEl = document.getElementById("channel-code");\r
-    const channelBadgeEl = document.getElementById("channel-badge");\r
-    const btnCopyChannel = document.getElementById("btn-copy-channel");\r
-\r
-    function updateChannelCard(connected) {\r
-      if (state.channel) {\r
-        channelCodeEl.textContent = state.channel;\r
-        channelCodeEl.classList.remove("empty");\r
-        btnCopyChannel.disabled = false;\r
-      }\r
-      if (connected) {\r
-        channelBadgeEl.textContent = "\u5DF2\u8FDE\u63A5";\r
-        channelBadgeEl.classList.add("connected");\r
-      } else if (state.channel) {\r
-        channelBadgeEl.textContent = "\u672A\u8FDE\u63A5";\r
-        channelBadgeEl.classList.remove("connected");\r
-      }\r
-    }\r
-\r
-    btnCopyChannel.addEventListener("click", () => copyChannelToClipboard());\r
-\r
-    parent.postMessage({ pluginMessage: { type: "get-settings" } }, "*");\r
-    const toast = document.getElementById("toast");\r
-    const copyLinkButton = document.getElementById("btn-copy-link");\r
-\r
-    // Tabs\r
-    const tabs = document.querySelectorAll(".tab");\r
-    const tabContents = document.querySelectorAll(".tab-content");\r
-\r
-    // Add UI elements for progress tracking\r
-    const progressContainer = document.getElementById("progress-container");\r
-    const progressBar = document.getElementById("progress-bar");\r
-    const progressMessage = document.getElementById("progress-message");\r
-    const progressStatus = document.getElementById("progress-status");\r
-    const progressPercentage = document.getElementById("progress-percentage");\r
-\r
-    // Initialize UI\r
-    function updateConnectionStatus(isConnected, message) {\r
-      state.connected = isConnected;\r
-      connectionStatus.innerHTML =\r
-        message ||\r
-        (isConnected\r
-          ? "\u5DF2\u8FDE\u63A5 MCP \u670D\u52A1"\r
-          : "\u672A\u8FDE\u63A5 MCP \u670D\u52A1");\r
-      connectionStatus.className = \`status \${isConnected ? "connected" : "disconnected"\r
-        }\`;\r
-\r
-      if (isConnected) {\r
-        connectButton.textContent = "\u65AD\u5F00";\r
-        connectButton.className = "secondary";\r
-        connectButton.disabled = false;\r
-        if (!state.verifiedNodeId) {\r
-          scopeLinkInput.placeholder = "\u5DF2\u8FDE\u63A5\uFF08\u53EA\u8BFB\u6A21\u5F0F\uFF09";\r
-        }\r
-      } else {\r
-        if (message === "\u8FDE\u63A5\u4E2D\u2026" || message === "\u65AD\u5F00\u4E2D\u2026") {\r
-          connectButton.textContent = message;\r
-          connectButton.disabled = true;\r
-        } else {\r
-          connectButton.textContent = "\u8FDE\u63A5";\r
-          connectButton.className = "primary";\r
-          connectButton.disabled = false;\r
-          scopeLinkInput.placeholder = "\u7C98\u8D34 Figma \u94FE\u63A5\u9650\u5B9A\u7F16\u8F91\u8303\u56F4";\r
-        }\r
-      }\r
-      portInput.disabled = isConnected;\r
-      scopeLinkInput.disabled = isConnected;\r
-      document.getElementById("allow-edit-variable").disabled = isConnected;\r
-      document.getElementById("allow-edit-style").disabled = isConnected;\r
-      document.getElementById("allow-use-figma").disabled = isConnected;\r
-    }\r
-\r
-    function showToast(message = "\u5DF2\u590D\u5236\u5230\u526A\u8D34\u677F\uFF01") {\r
-      toast.textContent = message;\r
-      toast.classList.add("show");\r
-      setTimeout(() => {\r
-        toast.classList.remove("show");\r
-      }, 2000);\r
-    }\r
-\r
-    function copyTextToClipboard(text, successMessage) {\r
-      if (!text) return;\r
-      // Create a temporary textarea element to copy text\r
-      // This is required because navigator.clipboard may not be available in Figma iframe context\r
-      // or might require permissions that are tricky. The textarea method is reliable.\r
-      const el = document.createElement('textarea');\r
-      el.value = text;\r
-      document.body.appendChild(el);\r
-      el.select();\r
-      document.execCommand('copy');\r
-      document.body.removeChild(el);\r
-      if (successMessage) {\r
-        showToast(successMessage);\r
-      }\r
-    }\r
-\r
-    function copyChannelToClipboard() {\r
-      if (state.channel) {\r
-        copyTextToClipboard(state.channel, "\u9891\u9053\u7801\u5DF2\u590D\u5236\uFF1A" + state.channel);\r
-      }\r
-    }\r
-\r
-    // Connect to WebSocket server\r
-    async function connectToServer(port) {\r
-      try {\r
-        if (state.connected && state.socket) {\r
-          updateConnectionStatus(true, "\u5DF2\u8FDE\u63A5\u5230\u670D\u52A1");\r
-          return;\r
-        }\r
-\r
-        state.serverPort = port;\r
-        state.socket = new WebSocket(\`ws://localhost:\${port}\`);\r
-\r
-        let wasConnected = false;\r
-        let closeStatusMessage = null;\r
-        state.socket.onopen = () => {\r
-          wasConnected = true;\r
-          // Use existing channel name if available, otherwise generate + persist\r
-          if (!state.channel) {\r
-            state.channel = generateChannelName();\r
-            parent.postMessage(\r
-              {\r
-                pluginMessage: {\r
-                  type: "update-settings",\r
-                  serverPort: state.serverPort,\r
-                  channel: state.channel,\r
-                },\r
-              },\r
-              "*"\r
-            );\r
-          }\r
-          updateChannelCard(state.connected);\r
-          const channelName = state.channel;\r
-          console.log("Joining channel:", channelName);\r
-\r
-          // Join the channel using the same format as App.tsx\r
-          state.socket.send(\r
-            JSON.stringify({\r
-              type: "join",\r
-              channel: channelName.trim(),\r
-              clientType: "plugin",\r
-              pluginVersion: state.pluginVersion,\r
-            })\r
-          );\r
-        };\r
-\r
-        state.socket.onmessage = (event) => {\r
-          try {\r
-            const data = JSON.parse(event.data);\r
-            console.log("Received message:", data);\r
-\r
-            if (data.type === "system") {\r
-              // Successfully joined channel\r
-              if (data.message && data.message.result) {\r
-                state.connected = true;\r
-                updateChannelCard(true);\r
-\r
-                // \u72B6\u6001\u6761\u53EA\u4FDD\u7559\u5355\u884C\u72B6\u6001\uFF08\u9891\u9053\u7801\u5DF2\u5728\u9891\u9053\u5361\u5C55\u793A\uFF0C\u4E0D\u91CD\u590D\uFF09\r
-                updateConnectionStatus(\r
-                  true,\r
-                  state.verifiedNodeId ? "\u5DF2\u8FDE\u63A5" : "\u5DF2\u8FDE\u63A5\uFF08\u53EA\u8BFB\u6A21\u5F0F\uFF09"\r
-                );\r
-\r
-                // Notify the plugin code\r
-                parent.postMessage(\r
-                  {\r
-                    pluginMessage: {\r
-                      type: "notify",\r
-                      message: \`\u5DF2\u8FDE\u63A5\u5230 MCP \u670D\u52A1\uFF08\u7AEF\u53E3 \${port}\uFF09\`,\r
-                    },\r
-                  },\r
-                  "*"\r
-                );\r
-              }\r
-            } else if (data.type === "join_error") {\r
-              const code = typeof data.code === "string" ? \` (\${data.code})\` : "";\r
-              const detail = typeof data.message === "string"\r
-                ? data.message\r
-                : "\u670D\u52A1\u62D2\u7EDD\u4E86\u8FDE\u63A5\u8BF7\u6C42\u3002";\r
-              closeStatusMessage = \`\u52A0\u5165\u9891\u9053\u5931\u8D25\${code}\uFF1A\${detail}\`;\r
-              console.error(closeStatusMessage);\r
-              updateConnectionStatus(false, closeStatusMessage);\r
-              state.socket.close();\r
-              return;\r
-            } else if (data.type === "error") {\r
-              closeStatusMessage = \`\u9519\u8BEF\uFF1A\${data.message}\`;\r
-              console.error("Error:", data.message);\r
-              updateConnectionStatus(false, closeStatusMessage);\r
-              state.socket.close();\r
-              return;\r
-            }\r
-\r
-            handleSocketMessage(data);\r
-          } catch (error) {\r
-            console.error("Error parsing message:", error);\r
-          }\r
-        };\r
-\r
-        state.socket.onclose = (event) => {\r
-          const previouslyConnected = wasConnected;\r
-          state.connected = false;\r
-          state.socket = null;\r
-\r
-          if (closeStatusMessage) {\r
-            updateConnectionStatus(false, closeStatusMessage);\r
-          } else if (previouslyConnected) {\r
-            updateConnectionStatus(false, "\u5DF2\u65AD\u5F00\u8FDE\u63A5");\r
-          } else {\r
-            updateConnectionStatus(false, \`Failed to connect. Is the MCP server running on port \${port}?\`);\r
-          }\r
-          // \u975E\u624B\u52A8\u65AD\u5F00 \u2192 3 \u79D2\u540E\u81EA\u52A8\u91CD\u8FDE\uFF08\u9891\u9053\u7801\u5DF2\u6301\u4E45\u5316\uFF0C\u91CD\u8FDE\u5373\u6062\u590D\u539F\u9891\u9053\uFF09\r
-          scheduleAutoReconnect();\r
-        };\r
-\r
-        state.socket.onerror = (error) => {\r
-          console.error("WebSocket error:", error);\r
-          // onclose will handle the message if it's a failed connection\r
-          if (state.connected) {\r
-            updateConnectionStatus(false, "Connection error occurred");\r
-          }\r
-        };\r
-      } catch (error) {\r
-        console.error("Connection error:", error);\r
-        updateConnectionStatus(\r
-          false,\r
-          \`Connection error: \${error.message || "Unknown error"}\`\r
-        );\r
-      }\r
-    }\r
-\r
-    // Disconnect from websocket server\r
-    let manualDisconnect = false;\r
-    let autoReconnectTimer = null;\r
-\r
-    function scheduleAutoReconnect() {\r
-      if (manualDisconnect || autoReconnectTimer || state.connected) return;\r
-      autoReconnectTimer = setTimeout(() => {\r
-        autoReconnectTimer = null;\r
-        if (manualDisconnect || state.connected) return;\r
-        const port = state.serverPort || parseInt(portInput.value) || 3055;\r
-        updateConnectionStatus(false, "\u8FDE\u63A5\u5DF2\u65AD\u5F00\uFF0C\u81EA\u52A8\u91CD\u8FDE\u4E2D\u2026");\r
-        connectToServer(port);\r
-      }, 3000);\r
-    }\r
-\r
-    function disconnectFromServer() {\r
-      manualDisconnect = true;\r
-      clearPendingScopeRequest();\r
-      if (state.socket) {\r
-        state.socket.close();\r
-        state.socket = null;\r
-        state.connected = false;\r
-        updateConnectionStatus(false, "\u5DF2\u65AD\u5F00\u8FDE\u63A5");\r
-      }\r
-    }\r
-\r
-    // Handle messages from the WebSocket\r
-    async function handleSocketMessage(payload) {\r
-      const data = payload.message;\r
-      console.log("handleSocketMessage", data);\r
-\r
-      // If it's a response to a previous request\r
-      if (data.id && state.pendingRequests.has(data.id)) {\r
-        const { resolve, reject } = state.pendingRequests.get(data.id);\r
-        state.pendingRequests.delete(data.id);\r
-\r
-        if (data.error) {\r
-          reject(new Error(data.error));\r
-        } else {\r
-          resolve(data.result);\r
-        }\r
-        return;\r
-      }\r
-\r
-      // If it's a new command\r
-      if (data.command) {\r
-        try {\r
-          state.activeRequestId = data.id;\r
-          // Send the command to the plugin code\r
-          parent.postMessage(\r
-            {\r
-              pluginMessage: {\r
-                type: "execute-command",\r
-                id: data.id,\r
-                command: data.command,\r
-                params: data.params,\r
-              },\r
-            },\r
-            "*"\r
-          );\r
-        } catch (error) {\r
-          // Send error back to WebSocket\r
-          sendErrorResponse(\r
-            data.id,\r
-            error.message || "Error executing command"\r
-          );\r
-        }\r
-      }\r
-    }\r
-\r
-    // Send a command to the WebSocket server\r
-    async function sendCommand(command, params) {\r
-      return new Promise((resolve, reject) => {\r
-        if (!state.connected || !state.socket) {\r
-          reject(new Error("\u672A\u8FDE\u63A5\u5230\u670D\u52A1"));\r
-          return;\r
-        }\r
-\r
-        const id = generateId();\r
-        state.pendingRequests.set(id, { resolve, reject });\r
-\r
-        state.socket.send(\r
-          JSON.stringify({\r
-            id,\r
-            type: "message",\r
-            channel: state.channel,\r
-            message: {\r
-              id,\r
-              command,\r
-              params,\r
-            },\r
-          })\r
-        );\r
-\r
-        // Set timeout to reject the promise after 30 seconds\r
-        setTimeout(() => {\r
-          if (state.pendingRequests.has(id)) {\r
-            state.pendingRequests.delete(id);\r
-            reject(new Error("Request timed out"));\r
-          }\r
-        }, 30000);\r
-      });\r
-    }\r
-\r
-    // Send success response back to WebSocket\r
-    function sendSuccessResponse(id, result) {\r
-      if (!state.connected || !state.socket) {\r
-        console.error("Cannot send response: socket not connected");\r
-        return;\r
-      }\r
-\r
-      state.socket.send(\r
-        JSON.stringify({\r
-          id,\r
-          type: "message",\r
-          channel: state.channel,\r
-          message: {\r
-            id,\r
-            result,\r
-          },\r
-        })\r
-      );\r
-    }\r
-\r
-    // Send error response back to WebSocket\r
-    function sendErrorResponse(id, errorMessage) {\r
-      if (!state.connected || !state.socket) {\r
-        console.error("Cannot send error response: socket not connected");\r
-        return;\r
-      }\r
-\r
-      state.socket.send(\r
-        JSON.stringify({\r
-          id,\r
-          type: "message",\r
-          channel: state.channel,\r
-          message: {\r
-            id,\r
-            error: errorMessage,\r
-            result: {}\r
-          },\r
-        })\r
-      );\r
-    }\r
-\r
-    // Helper to generate unique IDs\r
-    function generateId() {\r
-      return (\r
-        Date.now().toString(36) + Math.random().toString(36).substr(2, 5)\r
-      );\r
-    }\r
-\r
-    // Add this function after the generateId() function\r
-    function generateChannelName() {\r
-      const characters = "abcdefghjkmnoprstuvxyz023456789";\r
-      let result = "";\r
-      for (let i = 0; i < 4; i++) {\r
-        result += characters.charAt(\r
-          Math.floor(Math.random() * characters.length)\r
-        );\r
-      }\r
-      return result;\r
-    }\r
-\r
-    // Tab switching\r
-    tabs.forEach((tab) => {\r
-      tab.addEventListener("click", () => {\r
-        tabs.forEach((t) => t.classList.remove("active"));\r
-        tabContents.forEach((c) => c.classList.remove("active"));\r
-\r
-        tab.classList.add("active");\r
-        const contentId = "content-" + tab.id.split("-")[1];\r
-        document.getElementById(contentId).classList.add("active");\r
-      });\r
-    });\r
-\r
-    // Connect to server\r
-    connectButton.onclick = () => {\r
-      manualDisconnect = false;\r
-      if (autoReconnectTimer) { clearTimeout(autoReconnectTimer); autoReconnectTimer = null; }\r
-      if (state.connected) {\r
-        updateConnectionStatus(false, "\u65AD\u5F00\u4E2D\u2026");\r
-        connectionStatus.className = "status info";\r
-        disconnectFromServer();\r
-        return;\r
-      }\r
-\r
-      const scopeInput = document.getElementById("scope-link");\r
-      const scopeStatus = document.getElementById("scope-status");\r
-      const link = scopeInput.value.trim();\r
-\r
-      if (link.length > 0 && !state.verifiedNodeId) {\r
-        // Invalid link state\r
-        scopeStatus.textContent = "\u8BF7\u63D0\u4F9B\u6709\u6548\u7684 Figma \u94FE\u63A5\uFF0C\u6216\u6E05\u7A7A\u8F93\u5165\u6846\u4F7F\u7528\u53EA\u8BFB\u6A21\u5F0F\u3002";\r
-        scopeStatus.style.color = '#c0392b';\r
-        scopeStatus.style.display = 'block';\r
-        return;\r
-      }\r
-\r
-      const allowEditVariable = document.getElementById("allow-edit-variable").checked;\r
-      const allowEditStyle = document.getElementById("allow-edit-style").checked;\r
-      const allowUseFigma = document.getElementById("allow-use-figma").checked;\r
-      const port = parseInt(portInput.value, 10);\r
-      const requestId = generateId();\r
-\r
-      // Do not advertise the plugin on the socket until plugin main confirms\r
-      // that this exact scope request has been committed.\r
-      clearPendingScopeRequest();\r
-      state.pendingScopeRequest = { requestId, port };\r
-      state.scopeReadyTimer = setTimeout(() => {\r
-        // Only abandon THIS request: a newer Connect click supersedes it, and\r
-        // the one-shot requestId match still makes a late reply inert.\r
-        if (!state.pendingScopeRequest || state.pendingScopeRequest.requestId !== requestId) return;\r
-        clearPendingScopeRequest();\r
-        updateConnectionStatus(\r
-          false,\r
-          "The plugin did not confirm the editable scope in time. No connection was opened. Click Connect to try again.",\r
-        );\r
-      }, SCOPE_READY_TIMEOUT_MS);\r
-      updateConnectionStatus(false, "\u8FDE\u63A5\u4E2D\u2026");\r
-      connectionStatus.className = "status info";\r
-\r
-      parent.postMessage({ \r
-        pluginMessage: { \r
-          type: 'set-scope', \r
-          requestId,\r
-          scopeNodeId: state.verifiedNodeId,\r
-          scopeNodeType: state.verifiedNodeType,\r
-          allowEditVariable,\r
-          allowEditStyle,\r
-          allowUseFigma\r
-        }\r
-      }, '*');\r
-    };\r
-\r
-    // Scope input validation listener\r
-    document.getElementById("scope-link").addEventListener("input", (e) => {\r
-      const link = e.target.value.trim();\r
-      const scopeStatus = document.getElementById("scope-status");\r
-\r
-      // Update copy button state\r
-      copyLinkButton.disabled = link.length === 0;\r
-\r
-      if (link.length === 0) {\r
-        state.verifiedNodeId = null;\r
-        state.verifiedNodeType = null;\r
-        scopeStatus.style.display = 'none';\r
-        return;\r
-      }\r
-\r
-      parent.postMessage({ pluginMessage: { type: 'validate-scope-link', link } }, '*');\r
-    });\r
-\r
-    // Copy link button click handler\r
-    copyLinkButton.onclick = () => {\r
-      copyTextToClipboard(scopeLinkInput.value, "Link copied to clipboard!");\r
-    };\r
-\r
-\r
-\r
-    // Function to update progress UI\r
-    function updateProgressUI(progressData) {\r
-      // Show progress container if hidden\r
-      progressContainer.classList.remove("hidden");\r
-\r
-      // Update progress bar\r
-      const progress = progressData.progress || 0;\r
-      progressBar.style.width = \`\${progress}%\`;\r
-      progressPercentage.textContent = \`\${progress}%\`;\r
-\r
-      // Update message\r
-      progressMessage.textContent = progressData.message || "Operation in progress";\r
-\r
-      // Update status text based on operation state\r
-      if (progressData.status === 'started') {\r
-        progressStatus.textContent = "Started";\r
-        progressStatus.className = "";\r
-      } else if (progressData.status === 'in_progress') {\r
-        progressStatus.textContent = "In Progress";\r
-        progressStatus.className = "";\r
-      } else if (progressData.status === 'completed') {\r
-        progressStatus.textContent = "Completed";\r
-        progressStatus.className = "operation-complete";\r
-\r
-        // Hide progress container after 5 seconds\r
-        setTimeout(() => {\r
-          progressContainer.classList.add("hidden");\r
-        }, 5000);\r
-      } else if (progressData.status === 'error') {\r
-        progressStatus.textContent = "Error";\r
-        progressStatus.className = "operation-error";\r
-      }\r
-    }\r
-\r
-    // Send operation progress update to server\r
-    function sendProgressUpdateToServer(progressData) {\r
-      if (!state.connected || !state.socket) {\r
-        console.error("Cannot send progress update: socket not connected");\r
-        return;\r
-      }\r
-\r
-      console.log("Sending progress update to server:", progressData);\r
-\r
-      state.socket.send(\r
-        JSON.stringify({\r
-          id: state.activeRequestId || progressData.commandId,\r
-          type: "progress_update",\r
-          channel: state.channel,\r
-          message: {\r
-            id: state.activeRequestId || progressData.commandId,\r
-            type: "progress_update",\r
-            data: progressData\r
-          }\r
-        })\r
-      );\r
-    }\r
-\r
-    // Reset progress UI\r
-    function resetProgressUI() {\r
-      progressContainer.classList.add("hidden");\r
-      progressBar.style.width = "0%";\r
-      progressMessage.textContent = "\u65E0\u8FDB\u884C\u4E2D\u7684\u64CD\u4F5C";\r
-      progressStatus.textContent = "\u672A\u5F00\u59CB";\r
-      progressStatus.className = "";\r
-      progressPercentage.textContent = "0%";\r
-    }\r
-\r
-    // Listen for messages from the plugin code\r
-    window.onmessage = (event) => {\r
-      const message = event.data.pluginMessage;\r
-      if (!message) return;\r
-\r
-      // figma-mcp-server \u5B9A\u5236\uFF1A\u5411\u63D2\u4EF6\u4E3B\u7EBF\u7A0B\u56DE\u5305\uFF0C\u7528\u4E8E\u4E0D\u4F9D\u8D56 setTimeout \u7684\u8BA9\u6B65\r
-      if (message.type === "__yield_ping") {\r
-        parent.postMessage({ pluginMessage: { type: "__yield_pong", seq: message.seq } }, "*");\r
-        return;\r
-      }\r
-\r
-      console.log("Received message from plugin:", message);\r
-\r
-      switch (message.type) {\r
-        case "init-settings":\r
-          if (message.settings) {\r
-            if (message.settings.serverPort) {\r
-              portInput.value = message.settings.serverPort;\r
-              state.serverPort = message.settings.serverPort;\r
-            }\r
-            if (message.settings.channel) {\r
-              state.channel = message.settings.channel;\r
-            }\r
-          }\r
-          updateChannelCard(false);\r
-          break;\r
-        case "plugin-version":\r
-          state.pluginVersion = message.version;\r
-          break;\r
-        case "scope-ready": {\r
-          const pending = state.pendingScopeRequest;\r
-          if (!pending || message.requestId !== pending.requestId) {\r
-            break;\r
-          }\r
-\r
-          // Consume the acknowledgement (and cancel its timeout) before opening\r
-          // the socket so a duplicate acknowledgement cannot create a second\r
-          // connection and the bound cannot fire against a served request.\r
-          clearPendingScopeRequest();\r
-          state.pluginVersion = message.pluginVersion;\r
-          connectToServer(pending.port);\r
-          break;\r
-        }\r
-        case "connection-status":\r
-          updateConnectionStatus(message.connected, message.message);\r
-          break;\r
-        case "auto-connect":\r
-          connectButton.click();\r
-          break;\r
-        case "auto-disconnect":\r
-          if (state.connected) connectButton.click();\r
-          break;\r
-        case "command-result":\r
-          // Forward the result from plugin code back to WebSocket\r
-          sendSuccessResponse(message.id, message.result);\r
-          state.activeRequestId = null;\r
-          break;\r
-        case "command-error":\r
-          // Forward the error from plugin code back to WebSocket\r
-          sendErrorResponse(message.id, message.error);\r
-          state.activeRequestId = null;\r
-          break;\r
-        case "scope-validation-result":\r
-          const scopeStatus = document.getElementById("scope-status");\r
-          if (message.valid) {\r
-            state.verifiedNodeId = message.nodeId;\r
-            state.verifiedNodeType = message.nodeType;\r
-            const scopeLabel = message.nodeType === 'PAGE' ? '\u9875\u9762' : '\u56FE\u5C42';\r
-            scopeStatus.textContent = \`\u2713 \u53EF\u7F16\u8F91\u8303\u56F4\uFF1A[\${scopeLabel}] \${message.nodeName}\`;\r
-            scopeStatus.style.color = '#1a7f37'; // Green\r
-            scopeStatus.style.display = 'block';\r
-          } else {\r
-            state.verifiedNodeId = null;\r
-            state.verifiedNodeType = null;\r
-            scopeStatus.textContent = \`\u2717 \${message.reason}\`;\r
-            scopeStatus.style.color = '#c0392b'; // Red\r
-            scopeStatus.style.display = 'block';\r
-          }\r
-          break;\r
-        case "command_progress":\r
-          // Update UI with progress information\r
-          updateProgressUI(message);\r
-          // Forward progress update to server\r
-          sendProgressUpdateToServer(message);\r
-          break;\r
-      }\r
-    };\r
-\r
-    // Ensure socket is closed when plugin window is closed\r
-    window.addEventListener('beforeunload', () => {\r
-      disconnectFromServer();\r
-    });\r
-  <\/script>\r
-</body>\r
-\r
-</html>\r
-`, { width: 350, height: 450 });
+  figma.showUI(`<!DOCTYPE html>\r\n<html lang="zh-CN">\r\n\r\n<head>\r\n  <meta charset="utf-8" />\r\n  <style>\r\n    :root {\r\n      --bg: #ffffff;\r\n      --text: #1f2328;\r\n      --text-2: #6b7280;\r\n      --text-3: #9ca3af;\r\n      --border: #e5e7eb;\r\n      --fill: #f6f7f8;\r\n      --fill-2: #eef1f4;\r\n      --primary: #18a0fb;\r\n      --primary-hover: #0d8ee0;\r\n      --primary-soft: #eaf5fe;\r\n      --green: #1a7f37;\r\n      --green-bg: #e6f6ec;\r\n      --red: #c0392b;\r\n      --radius: 8px;\r\n    }\r\n\r\n    * { box-sizing: border-box; }\r\n\r\n    body {\r\n      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",\r\n        "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;\r\n      margin: 0;\r\n      padding: 16px;\r\n      color: var(--text);\r\n      background: var(--bg);\r\n      font-size: 13px;\r\n      line-height: 1.5;\r\n    }\r\n\r\n    .container { position: relative; display: flex; flex-direction: column; gap: 14px; }\r\n\r\n    /* ---- \u72B6\u6001\u6A2A\u5E45 ---- */\r\n    .status {\r\n      display: flex;\r\n      align-items: center;\r\n      gap: 8px;\r\n      padding: 10px 12px;\r\n      border-radius: 10px;\r\n      font-size: 13px;\r\n      font-weight: 600;\r\n      margin: 0;\r\n    }\r\n    .status::before {\r\n      content: "";\r\n      width: 8px; height: 8px;\r\n      border-radius: 50%;\r\n      background: currentColor;\r\n      flex: none;\r\n    }\r\n    .status.connected { background: var(--green-bg); color: var(--green); }\r\n    .status.disconnected { background: var(--fill-2); color: var(--text-2); }\r\n    .status.info { background: var(--primary-soft); color: var(--primary); }\r\n\r\n    /* ---- \u9891\u9053\u5361 ---- */\r\n    .channel-card {\r\n      padding: 12px;\r\n      background: var(--primary-soft);\r\n      border: 1px solid #d6e8fa;\r\n      border-radius: 12px;\r\n    }\r\n    .channel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }\r\n    .channel-title { font-size: 12px; color: var(--text-2); font-weight: 500; }\r\n    .channel-badge {\r\n      padding: 2px 10px; border-radius: 999px;\r\n      font-size: 11px; font-weight: 600;\r\n      background: var(--fill-2); color: var(--text-2);\r\n    }\r\n    .channel-badge.connected { background: #d7f0dd; color: var(--green); }\r\n    .channel-row { display: flex; align-items: stretch; gap: 8px; }\r\n    .channel-code {\r\n      flex: 1;\r\n      display: flex; align-items: center; justify-content: center;\r\n      font-family: Consolas, Menlo, monospace;\r\n      font-size: 20px; font-weight: 700; letter-spacing: 6px;\r\n      color: var(--primary); background: #ffffff;\r\n      border: 1px solid #d6e8fa; border-radius: var(--radius);\r\n      padding: 8px 10px; user-select: all; min-height: 40px;\r\n    }\r\n    .channel-code.empty { color: var(--text-3); font-size: 12px; letter-spacing: 1px; font-weight: 400; }\r\n    .channel-hint { font-size: 11px; color: var(--text-3); margin-top: 8px; }\r\n\r\n    /* ---- \u901A\u7528\u63A7\u4EF6 ---- */\r\n    .section { display: flex; flex-direction: column; gap: 6px; }\r\n    .section > label {\r\n      font-size: 12px; font-weight: 600; color: var(--text);\r\n      display: flex; align-items: baseline; justify-content: space-between;\r\n      margin: 0;\r\n    }\r\n    .label-hint { font-size: 11px; font-weight: 400; color: var(--text-3); }\r\n\r\n    .input-row { display: flex; gap: 8px; align-items: stretch; }\r\n    input[type="text"], input[type="number"], input:not([type]) {\r\n      flex: 1; min-width: 0;\r\n      border: 1px solid var(--border); border-radius: var(--radius);\r\n      padding: 8px 10px; margin: 0;\r\n      font-size: 13px; background: var(--fill); color: var(--text);\r\n      transition: border-color 0.15s, background 0.15s;\r\n    }\r\n    input:focus { outline: none; border-color: var(--primary); background: #ffffff; }\r\n    input:disabled { opacity: 0.6; cursor: not-allowed; }\r\n    input[type="checkbox"] { width: auto; cursor: pointer; accent-color: var(--primary); }\r\n\r\n    button {\r\n      border: none; border-radius: var(--radius);\r\n      padding: 8px 14px; margin: 0;\r\n      font-size: 13px; font-weight: 600;\r\n      cursor: pointer; transition: background-color 0.15s;\r\n      white-space: nowrap;\r\n    }\r\n    button.primary { background: var(--primary); color: #ffffff; }\r\n    button.primary:hover { background: var(--primary-hover); }\r\n    button.primary:disabled { background: #b9dff9; cursor: not-allowed; }\r\n    button.secondary { background: var(--fill-2); color: var(--text); }\r\n    button.secondary:hover { background: #e2e6ea; }\r\n    button:disabled { cursor: not-allowed; opacity: 0.6; }\r\n    button.btn-ghost {\r\n      background: #ffffff; border: 1px solid var(--border); color: var(--text-2);\r\n      padding: 8px 10px;\r\n    }\r\n    button.btn-ghost:hover:not(:disabled) { background: var(--fill); color: var(--text); }\r\n    button svg { pointer-events: none; display: block; }\r\n\r\n    .scope-status { font-size: 11px; display: none; }\r\n\r\n    .check-row { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }\r\n    .check-row label {\r\n      display: flex; align-items: center; gap: 8px;\r\n      font-size: 12px; font-weight: 400; color: var(--text-2);\r\n      cursor: pointer; margin: 0;\r\n    }\r\n\r\n    /* ---- \u8FDB\u5EA6 ---- */\r\n    .progress-panel {\r\n      padding: 10px 12px;\r\n      background: var(--fill); border: 1px solid var(--border); border-radius: 10px;\r\n      display: flex; flex-direction: column; gap: 6px;\r\n    }\r\n    .progress-panel h2 { font-size: 12px; margin: 0; color: var(--text); }\r\n    #progress-message { font-size: 12px; color: var(--text-2); }\r\n    .progress-track { width: 100%; background: var(--fill-2); border-radius: 999px; height: 6px; overflow: hidden; }\r\n    #progress-bar { height: 100%; background: var(--primary); border-radius: 999px; transition: width 0.3s; }\r\n    .progress-meta { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-3); }\r\n\r\n    /* ---- \u6298\u53E0\u6761 / \u60AC\u6D6E\u94AE / \u6C14\u6CE1 ---- */\r\n    #collapsed-bar {\r\n      display: none; align-items: center; justify-content: space-between;\r\n      padding: 6px 10px; background: var(--fill); border-top: 1px solid var(--border);\r\n      user-select: none;\r\n    }\r\n    #collapsed-bar .bar-title { font-size: 11px; color: var(--text-3); }\r\n    #restore-btn {\r\n      width: 24px; height: 24px; padding: 0;\r\n      background: transparent; border: 1px solid var(--border); border-radius: 6px;\r\n      color: var(--text-3); font-size: 13px; line-height: 1; cursor: pointer;\r\n    }\r\n    #restore-btn:hover { color: var(--text); background: var(--fill-2); }\r\n\r\n    .minimize-fab {\r\n      position: absolute; top: -4px; right: -4px; z-index: 10;\r\n      width: 26px; height: 26px; padding: 0;\r\n      background: var(--fill); border: 1px solid var(--border); border-radius: 8px;\r\n      color: var(--text-3); font-size: 15px; line-height: 1; cursor: pointer;\r\n    }\r\n    .minimize-fab:hover { color: var(--text); background: var(--fill-2); }\r\n\r\n    .toast {\r\n      position: fixed; bottom: 16px; left: 50%;\r\n      transform: translateX(-50%);\r\n      background: #1f2328; color: #ffffff;\r\n      padding: 8px 16px; border-radius: 999px;\r\n      font-size: 12px;\r\n      opacity: 0; transition: opacity 0.3s;\r\n      pointer-events: none; z-index: 1000;\r\n    }\r\n    .toast.show { opacity: 1; }\r\n\r\n    .hidden { display: none !important; }\r\n    body.minimized { padding: 0; overflow: hidden; }\r\n    body.minimized .container { display: none; }\r\n    body.minimized #collapsed-bar {\r\n      display: flex;\r\n      height: 100vh;\r\n      align-items: center;\r\n      gap: 8px;\r\n      padding: 0 10px;\r\n    }\r\n  </style>\r\n</head>\r\n\r\n<body>\r\n  <div class="container">\r\n    <button id="minimize-btn" class="minimize-fab" title="\u6700\u5C0F\u5316\u7A97\u53E3">\u2013</button>\r\n\r\n    <div id="connection-status" class="status disconnected">\u672A\u8FDE\u63A5 MCP \u670D\u52A1</div>\r\n\r\n    <div class="channel-card" id="channel-card">\r\n      <div class="channel-head">\r\n        <span class="channel-title">\u9891\u9053\u7801</span>\r\n        <span class="channel-badge" id="channel-badge">\u672A\u8FDE\u63A5</span>\r\n      </div>\r\n      <div class="channel-row">\r\n        <code class="channel-code empty" id="channel-code">\u8FDE\u63A5\u540E\u663E\u793A</code>\r\n        <button class="btn-ghost" id="btn-copy-channel" title="\u590D\u5236\u9891\u9053\u7801" disabled>\u590D\u5236</button>\r\n      </div>\r\n      <div class="channel-hint">\u9996\u6B21\u8FDE\u63A5\u540E\u56FA\u5B9A\u4E0D\u53D8\uFF0CClaude \u7AEF\u81EA\u52A8\u52A0\u5165</div>\r\n    </div>\r\n\r\n    <div class="section">\r\n      <label for="scope-link">\u7F16\u8F91\u8303\u56F4 <span class="label-hint">\u7559\u7A7A\u4E3A\u53EA\u8BFB\u6A21\u5F0F</span></label>\r\n      <div class="input-row">\r\n        <input type="text" id="scope-link" placeholder="\u7C98\u8D34 Figma \u8282\u70B9\u6216\u753B\u677F\u94FE\u63A5" />\r\n        <button id="btn-copy-link" class="btn-ghost" disabled title="\u590D\u5236\u5F53\u524D\u9009\u4E2D\u9879\u94FE\u63A5">\r\n          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"\r\n            stroke-linecap="round" stroke-linejoin="round">\r\n            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>\r\n            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>\r\n          </svg>\r\n        </button>\r\n      </div>\r\n      <div id="scope-status" class="scope-status"></div>\r\n      <div class="check-row">\r\n        <label><input type="checkbox" id="allow-edit-variable" />\u5141\u8BB8 AI \u4FEE\u6539\u53D8\u91CF</label>\r\n        <label><input type="checkbox" id="allow-edit-style" />\u5141\u8BB8 AI \u4FEE\u6539\u6837\u5F0F</label>\r\n        <label><input type="checkbox" id="allow-use-figma" />\u5141\u8BB8 AI \u6267\u884C\u811A\u672C</label>\r\n      </div>\r\n    </div>\r\n\r\n    <div class="section">\r\n      <label for="port">\u670D\u52A1\u7AEF\u53E3 <span class="label-hint">WebSocket</span></label>\r\n      <div class="input-row">\r\n        <input type="number" id="port" placeholder="3055" value="3055" min="1024" max="65535" />\r\n        <button id="btn-connect" class="primary">\u8FDE\u63A5</button>\r\n      </div>\r\n    </div>\r\n\r\n    <div id="progress-container" class="progress-panel hidden">\r\n      <h2>\u64CD\u4F5C\u8FDB\u5EA6</h2>\r\n      <div id="progress-message">\u65E0\u8FDB\u884C\u4E2D\u7684\u64CD\u4F5C</div>\r\n      <div class="progress-track">\r\n        <div id="progress-bar" style="width: 0%;"></div>\r\n      </div>\r\n      <div class="progress-meta">\r\n        <span id="progress-status">\u672A\u5F00\u59CB</span>\r\n        <span id="progress-percentage">0%</span>\r\n      </div>\r\n    </div>\r\n  </div>\r\n\r\n  <div id="collapsed-bar">\r\n    <span class="bar-title">Figma \u7F16\u8F91\u52A9\u624B</span>\r\n    <button id="restore-btn" title="\u8FD8\u539F\u7A97\u53E3">\u25A1</button>\r\n  </div>\r\n\r\n  <div id="toast" class="toast"></div>\r\n\r\n  <script>\r\n    // WebSocket connection state\r\n    const state = {\r\n      connected: false,\r\n      socket: null,\r\n      serverPort: 3055,\r\n      verifiedNodeId: null,\r\n      verifiedNodeType: null,\r\n      pendingRequests: new Map(),\r\n      channel: null,\r\n      activeRequestId: null,\r\n      pendingScopeRequest: null,\r\n      scopeReadyTimer: null,\r\n      pluginVersion: "unknown",\r\n    };\r\n\r\n    // Bound on the Q11 handshake: plugin main must echo \`scope-ready\` for the\r\n    // pending request within this window. Without a bound, a lost or never-sent\r\n    // acknowledgement leaves the UI at "\u8FDE\u63A5\u4E2D\u2026" forever with no stated\r\n    // recovery (Change 5, P9-F9).\r\n    const SCOPE_READY_TIMEOUT_MS = 5000;\r\n\r\n    function clearPendingScopeRequest() {\r\n      if (state.scopeReadyTimer !== null) {\r\n        clearTimeout(state.scopeReadyTimer);\r\n        state.scopeReadyTimer = null;\r\n      }\r\n      state.pendingScopeRequest = null;\r\n    }\r\n\r\n    // UI Elements\r\n    const portInput = document.getElementById("port");\r\n    const scopeLinkInput = document.getElementById("scope-link");\r\n    const connectButton = document.getElementById("btn-connect");\r\n    const connectionStatus = document.getElementById("connection-status");\r\n\r\n    // Local minimize / restore controls\r\n    document.getElementById("minimize-btn").addEventListener("click", () => {\r\n      document.body.classList.add("minimized");\r\n      parent.postMessage({ pluginMessage: { type: "__ui_minimize" } }, "*");\r\n    });\r\n    document.getElementById("restore-btn").addEventListener("click", () => {\r\n      document.body.classList.remove("minimized");\r\n      parent.postMessage({ pluginMessage: { type: "__ui_restore" } }, "*");\r\n    });\r\n\r\n    // Channel card: request persisted settings (port + stable channel code)\r\n    const channelCodeEl = document.getElementById("channel-code");\r\n    const channelBadgeEl = document.getElementById("channel-badge");\r\n    const btnCopyChannel = document.getElementById("btn-copy-channel");\r\n\r\n    function updateChannelCard(connected) {\r\n      if (state.channel) {\r\n        channelCodeEl.textContent = state.channel;\r\n        channelCodeEl.classList.remove("empty");\r\n        btnCopyChannel.disabled = false;\r\n      }\r\n      if (connected) {\r\n        channelBadgeEl.textContent = "\u5DF2\u8FDE\u63A5";\r\n        channelBadgeEl.classList.add("connected");\r\n      } else if (state.channel) {\r\n        channelBadgeEl.textContent = "\u672A\u8FDE\u63A5";\r\n        channelBadgeEl.classList.remove("connected");\r\n      }\r\n    }\r\n\r\n    btnCopyChannel.addEventListener("click", () => copyChannelToClipboard());\r\n\r\n    parent.postMessage({ pluginMessage: { type: "get-settings" } }, "*");\r\n    const toast = document.getElementById("toast");\r\n    const copyLinkButton = document.getElementById("btn-copy-link");\r\n\r\n    // Tabs\r\n    const tabs = document.querySelectorAll(".tab");\r\n    const tabContents = document.querySelectorAll(".tab-content");\r\n\r\n    // Add UI elements for progress tracking\r\n    const progressContainer = document.getElementById("progress-container");\r\n    const progressBar = document.getElementById("progress-bar");\r\n    const progressMessage = document.getElementById("progress-message");\r\n    const progressStatus = document.getElementById("progress-status");\r\n    const progressPercentage = document.getElementById("progress-percentage");\r\n\r\n    // Initialize UI\r\n    function updateConnectionStatus(isConnected, message) {\r\n      state.connected = isConnected;\r\n      connectionStatus.innerHTML =\r\n        message ||\r\n        (isConnected\r\n          ? "\u5DF2\u8FDE\u63A5 MCP \u670D\u52A1"\r\n          : "\u672A\u8FDE\u63A5 MCP \u670D\u52A1");\r\n      connectionStatus.className = \`status \${isConnected ? "connected" : "disconnected"\r\n        }\`;\r\n\r\n      if (isConnected) {\r\n        connectButton.textContent = "\u65AD\u5F00";\r\n        connectButton.className = "secondary";\r\n        connectButton.disabled = false;\r\n        if (!state.verifiedNodeId) {\r\n          scopeLinkInput.placeholder = "\u5DF2\u8FDE\u63A5\uFF08\u53EA\u8BFB\u6A21\u5F0F\uFF09";\r\n        }\r\n      } else {\r\n        if (message === "\u8FDE\u63A5\u4E2D\u2026" || message === "\u65AD\u5F00\u4E2D\u2026") {\r\n          connectButton.textContent = message;\r\n          connectButton.disabled = true;\r\n        } else {\r\n          connectButton.textContent = "\u8FDE\u63A5";\r\n          connectButton.className = "primary";\r\n          connectButton.disabled = false;\r\n          scopeLinkInput.placeholder = "\u7C98\u8D34 Figma \u94FE\u63A5\u9650\u5B9A\u7F16\u8F91\u8303\u56F4";\r\n        }\r\n      }\r\n      portInput.disabled = isConnected;\r\n      scopeLinkInput.disabled = isConnected;\r\n      document.getElementById("allow-edit-variable").disabled = isConnected;\r\n      document.getElementById("allow-edit-style").disabled = isConnected;\r\n      document.getElementById("allow-use-figma").disabled = isConnected;\r\n    }\r\n\r\n    function showToast(message = "\u5DF2\u590D\u5236\u5230\u526A\u8D34\u677F\uFF01") {\r\n      toast.textContent = message;\r\n      toast.classList.add("show");\r\n      setTimeout(() => {\r\n        toast.classList.remove("show");\r\n      }, 2000);\r\n    }\r\n\r\n    function copyTextToClipboard(text, successMessage) {\r\n      if (!text) return;\r\n      // Create a temporary textarea element to copy text\r\n      // This is required because navigator.clipboard may not be available in Figma iframe context\r\n      // or might require permissions that are tricky. The textarea method is reliable.\r\n      const el = document.createElement('textarea');\r\n      el.value = text;\r\n      document.body.appendChild(el);\r\n      el.select();\r\n      document.execCommand('copy');\r\n      document.body.removeChild(el);\r\n      if (successMessage) {\r\n        showToast(successMessage);\r\n      }\r\n    }\r\n\r\n    function copyChannelToClipboard() {\r\n      if (state.channel) {\r\n        copyTextToClipboard(state.channel, "\u9891\u9053\u7801\u5DF2\u590D\u5236\uFF1A" + state.channel);\r\n      }\r\n    }\r\n\r\n    // Connect to WebSocket server\r\n    async function connectToServer(port) {\r\n      try {\r\n        if (state.connected && state.socket) {\r\n          updateConnectionStatus(true, "\u5DF2\u8FDE\u63A5\u5230\u670D\u52A1");\r\n          return;\r\n        }\r\n\r\n        state.serverPort = port;\r\n        state.socket = new WebSocket(\`ws://localhost:\${port}\`);\r\n\r\n        let wasConnected = false;\r\n        let closeStatusMessage = null;\r\n        state.socket.onopen = () => {\r\n          wasConnected = true;\r\n          // Use existing channel name if available, otherwise generate + persist\r\n          if (!state.channel) {\r\n            state.channel = generateChannelName();\r\n            parent.postMessage(\r\n              {\r\n                pluginMessage: {\r\n                  type: "update-settings",\r\n                  serverPort: state.serverPort,\r\n                  channel: state.channel,\r\n                },\r\n              },\r\n              "*"\r\n            );\r\n          }\r\n          updateChannelCard(state.connected);\r\n          const channelName = state.channel;\r\n          console.log("Joining channel:", channelName);\r\n\r\n          // Join the channel using the same format as App.tsx\r\n          state.socket.send(\r\n            JSON.stringify({\r\n              type: "join",\r\n              channel: channelName.trim(),\r\n              clientType: "plugin",\r\n              pluginVersion: state.pluginVersion,\r\n            })\r\n          );\r\n        };\r\n\r\n        state.socket.onmessage = (event) => {\r\n          try {\r\n            const data = JSON.parse(event.data);\r\n            console.log("Received message:", data);\r\n\r\n            if (data.type === "system") {\r\n              // Successfully joined channel\r\n              if (data.message && data.message.result) {\r\n                state.connected = true;\r\n                updateChannelCard(true);\r\n\r\n                // \u72B6\u6001\u6761\u53EA\u4FDD\u7559\u5355\u884C\u72B6\u6001\uFF08\u9891\u9053\u7801\u5DF2\u5728\u9891\u9053\u5361\u5C55\u793A\uFF0C\u4E0D\u91CD\u590D\uFF09\r\n                updateConnectionStatus(\r\n                  true,\r\n                  state.verifiedNodeId ? "\u5DF2\u8FDE\u63A5" : "\u5DF2\u8FDE\u63A5\uFF08\u53EA\u8BFB\u6A21\u5F0F\uFF09"\r\n                );\r\n\r\n                // Notify the plugin code\r\n                parent.postMessage(\r\n                  {\r\n                    pluginMessage: {\r\n                      type: "notify",\r\n                      message: \`\u5DF2\u8FDE\u63A5\u5230 MCP \u670D\u52A1\uFF08\u7AEF\u53E3 \${port}\uFF09\`,\r\n                    },\r\n                  },\r\n                  "*"\r\n                );\r\n              }\r\n            } else if (data.type === "join_error") {\r\n              const code = typeof data.code === "string" ? \` (\${data.code})\` : "";\r\n              const detail = typeof data.message === "string"\r\n                ? data.message\r\n                : "\u670D\u52A1\u62D2\u7EDD\u4E86\u8FDE\u63A5\u8BF7\u6C42\u3002";\r\n              closeStatusMessage = \`\u52A0\u5165\u9891\u9053\u5931\u8D25\${code}\uFF1A\${detail}\`;\r\n              console.error(closeStatusMessage);\r\n              updateConnectionStatus(false, closeStatusMessage);\r\n              state.socket.close();\r\n              return;\r\n            } else if (data.type === "error") {\r\n              closeStatusMessage = \`\u9519\u8BEF\uFF1A\${data.message}\`;\r\n              console.error("Error:", data.message);\r\n              updateConnectionStatus(false, closeStatusMessage);\r\n              state.socket.close();\r\n              return;\r\n            }\r\n\r\n            handleSocketMessage(data);\r\n          } catch (error) {\r\n            console.error("Error parsing message:", error);\r\n          }\r\n        };\r\n\r\n        state.socket.onclose = (event) => {\r\n          const previouslyConnected = wasConnected;\r\n          state.connected = false;\r\n          state.socket = null;\r\n\r\n          if (closeStatusMessage) {\r\n            updateConnectionStatus(false, closeStatusMessage);\r\n          } else if (previouslyConnected) {\r\n            updateConnectionStatus(false, "\u5DF2\u65AD\u5F00\u8FDE\u63A5");\r\n          } else {\r\n            updateConnectionStatus(false, \`Failed to connect. Is the MCP server running on port \${port}?\`);\r\n          }\r\n          // \u975E\u624B\u52A8\u65AD\u5F00 \u2192 3 \u79D2\u540E\u81EA\u52A8\u91CD\u8FDE\uFF08\u9891\u9053\u7801\u5DF2\u6301\u4E45\u5316\uFF0C\u91CD\u8FDE\u5373\u6062\u590D\u539F\u9891\u9053\uFF09\r\n          scheduleAutoReconnect();\r\n        };\r\n\r\n        state.socket.onerror = (error) => {\r\n          console.error("WebSocket error:", error);\r\n          // onclose will handle the message if it's a failed connection\r\n          if (state.connected) {\r\n            updateConnectionStatus(false, "Connection error occurred");\r\n          }\r\n        };\r\n      } catch (error) {\r\n        console.error("Connection error:", error);\r\n        updateConnectionStatus(\r\n          false,\r\n          \`Connection error: \${error.message || "Unknown error"}\`\r\n        );\r\n      }\r\n    }\r\n\r\n    // Disconnect from websocket server\r\n    let manualDisconnect = false;\r\n    let autoReconnectTimer = null;\r\n\r\n    function scheduleAutoReconnect() {\r\n      if (manualDisconnect || autoReconnectTimer || state.connected) return;\r\n      autoReconnectTimer = setTimeout(() => {\r\n        autoReconnectTimer = null;\r\n        if (manualDisconnect || state.connected) return;\r\n        const port = state.serverPort || parseInt(portInput.value) || 3055;\r\n        updateConnectionStatus(false, "\u8FDE\u63A5\u5DF2\u65AD\u5F00\uFF0C\u81EA\u52A8\u91CD\u8FDE\u4E2D\u2026");\r\n        connectToServer(port);\r\n      }, 3000);\r\n    }\r\n\r\n    function disconnectFromServer() {\r\n      manualDisconnect = true;\r\n      clearPendingScopeRequest();\r\n      if (state.socket) {\r\n        state.socket.close();\r\n        state.socket = null;\r\n        state.connected = false;\r\n        updateConnectionStatus(false, "\u5DF2\u65AD\u5F00\u8FDE\u63A5");\r\n      }\r\n    }\r\n\r\n    // Handle messages from the WebSocket\r\n    async function handleSocketMessage(payload) {\r\n      const data = payload.message;\r\n      console.log("handleSocketMessage", data);\r\n\r\n      // If it's a response to a previous request\r\n      if (data.id && state.pendingRequests.has(data.id)) {\r\n        const { resolve, reject } = state.pendingRequests.get(data.id);\r\n        state.pendingRequests.delete(data.id);\r\n\r\n        if (data.error) {\r\n          reject(new Error(data.error));\r\n        } else {\r\n          resolve(data.result);\r\n        }\r\n        return;\r\n      }\r\n\r\n      // If it's a new command\r\n      if (data.command) {\r\n        try {\r\n          state.activeRequestId = data.id;\r\n          // Send the command to the plugin code\r\n          parent.postMessage(\r\n            {\r\n              pluginMessage: {\r\n                type: "execute-command",\r\n                id: data.id,\r\n                command: data.command,\r\n                params: data.params,\r\n              },\r\n            },\r\n            "*"\r\n          );\r\n        } catch (error) {\r\n          // Send error back to WebSocket\r\n          sendErrorResponse(\r\n            data.id,\r\n            error.message || "Error executing command"\r\n          );\r\n        }\r\n      }\r\n    }\r\n\r\n    // Send a command to the WebSocket server\r\n    async function sendCommand(command, params) {\r\n      return new Promise((resolve, reject) => {\r\n        if (!state.connected || !state.socket) {\r\n          reject(new Error("\u672A\u8FDE\u63A5\u5230\u670D\u52A1"));\r\n          return;\r\n        }\r\n\r\n        const id = generateId();\r\n        state.pendingRequests.set(id, { resolve, reject });\r\n\r\n        state.socket.send(\r\n          JSON.stringify({\r\n            id,\r\n            type: "message",\r\n            channel: state.channel,\r\n            message: {\r\n              id,\r\n              command,\r\n              params,\r\n            },\r\n          })\r\n        );\r\n\r\n        // Set timeout to reject the promise after 30 seconds\r\n        setTimeout(() => {\r\n          if (state.pendingRequests.has(id)) {\r\n            state.pendingRequests.delete(id);\r\n            reject(new Error("Request timed out"));\r\n          }\r\n        }, 30000);\r\n      });\r\n    }\r\n\r\n    // Send success response back to WebSocket\r\n    function sendSuccessResponse(id, result) {\r\n      if (!state.connected || !state.socket) {\r\n        console.error("Cannot send response: socket not connected");\r\n        return;\r\n      }\r\n\r\n      state.socket.send(\r\n        JSON.stringify({\r\n          id,\r\n          type: "message",\r\n          channel: state.channel,\r\n          message: {\r\n            id,\r\n            result,\r\n          },\r\n        })\r\n      );\r\n    }\r\n\r\n    // Send error response back to WebSocket\r\n    function sendErrorResponse(id, errorMessage) {\r\n      if (!state.connected || !state.socket) {\r\n        console.error("Cannot send error response: socket not connected");\r\n        return;\r\n      }\r\n\r\n      state.socket.send(\r\n        JSON.stringify({\r\n          id,\r\n          type: "message",\r\n          channel: state.channel,\r\n          message: {\r\n            id,\r\n            error: errorMessage,\r\n            result: {}\r\n          },\r\n        })\r\n      );\r\n    }\r\n\r\n    // Helper to generate unique IDs\r\n    function generateId() {\r\n      return (\r\n        Date.now().toString(36) + Math.random().toString(36).substr(2, 5)\r\n      );\r\n    }\r\n\r\n    // Add this function after the generateId() function\r\n    function generateChannelName() {\r\n      const characters = "abcdefghjkmnoprstuvxyz023456789";\r\n      let result = "";\r\n      for (let i = 0; i < 4; i++) {\r\n        result += characters.charAt(\r\n          Math.floor(Math.random() * characters.length)\r\n        );\r\n      }\r\n      return result;\r\n    }\r\n\r\n    // Tab switching\r\n    tabs.forEach((tab) => {\r\n      tab.addEventListener("click", () => {\r\n        tabs.forEach((t) => t.classList.remove("active"));\r\n        tabContents.forEach((c) => c.classList.remove("active"));\r\n\r\n        tab.classList.add("active");\r\n        const contentId = "content-" + tab.id.split("-")[1];\r\n        document.getElementById(contentId).classList.add("active");\r\n      });\r\n    });\r\n\r\n    // Connect to server\r\n    connectButton.onclick = () => {\r\n      manualDisconnect = false;\r\n      if (autoReconnectTimer) { clearTimeout(autoReconnectTimer); autoReconnectTimer = null; }\r\n      if (state.connected) {\r\n        updateConnectionStatus(false, "\u65AD\u5F00\u4E2D\u2026");\r\n        connectionStatus.className = "status info";\r\n        disconnectFromServer();\r\n        return;\r\n      }\r\n\r\n      const scopeInput = document.getElementById("scope-link");\r\n      const scopeStatus = document.getElementById("scope-status");\r\n      const link = scopeInput.value.trim();\r\n\r\n      if (link.length > 0 && !state.verifiedNodeId) {\r\n        // Invalid link state\r\n        scopeStatus.textContent = "\u8BF7\u63D0\u4F9B\u6709\u6548\u7684 Figma \u94FE\u63A5\uFF0C\u6216\u6E05\u7A7A\u8F93\u5165\u6846\u4F7F\u7528\u53EA\u8BFB\u6A21\u5F0F\u3002";\r\n        scopeStatus.style.color = '#c0392b';\r\n        scopeStatus.style.display = 'block';\r\n        return;\r\n      }\r\n\r\n      const allowEditVariable = document.getElementById("allow-edit-variable").checked;\r\n      const allowEditStyle = document.getElementById("allow-edit-style").checked;\r\n      const allowUseFigma = document.getElementById("allow-use-figma").checked;\r\n      const port = parseInt(portInput.value, 10);\r\n      const requestId = generateId();\r\n\r\n      // Do not advertise the plugin on the socket until plugin main confirms\r\n      // that this exact scope request has been committed.\r\n      clearPendingScopeRequest();\r\n      state.pendingScopeRequest = { requestId, port };\r\n      state.scopeReadyTimer = setTimeout(() => {\r\n        // Only abandon THIS request: a newer Connect click supersedes it, and\r\n        // the one-shot requestId match still makes a late reply inert.\r\n        if (!state.pendingScopeRequest || state.pendingScopeRequest.requestId !== requestId) return;\r\n        clearPendingScopeRequest();\r\n        updateConnectionStatus(\r\n          false,\r\n          "The plugin did not confirm the editable scope in time. No connection was opened. Click Connect to try again.",\r\n        );\r\n      }, SCOPE_READY_TIMEOUT_MS);\r\n      updateConnectionStatus(false, "\u8FDE\u63A5\u4E2D\u2026");\r\n      connectionStatus.className = "status info";\r\n\r\n      parent.postMessage({ \r\n        pluginMessage: { \r\n          type: 'set-scope', \r\n          requestId,\r\n          scopeNodeId: state.verifiedNodeId,\r\n          scopeNodeType: state.verifiedNodeType,\r\n          allowEditVariable,\r\n          allowEditStyle,\r\n          allowUseFigma\r\n        }\r\n      }, '*');\r\n    };\r\n\r\n    // Scope input validation listener\r\n    document.getElementById("scope-link").addEventListener("input", (e) => {\r\n      const link = e.target.value.trim();\r\n      const scopeStatus = document.getElementById("scope-status");\r\n\r\n      // Update copy button state\r\n      copyLinkButton.disabled = link.length === 0;\r\n\r\n      if (link.length === 0) {\r\n        state.verifiedNodeId = null;\r\n        state.verifiedNodeType = null;\r\n        scopeStatus.style.display = 'none';\r\n        return;\r\n      }\r\n\r\n      parent.postMessage({ pluginMessage: { type: 'validate-scope-link', link } }, '*');\r\n    });\r\n\r\n    // Copy link button click handler\r\n    copyLinkButton.onclick = () => {\r\n      copyTextToClipboard(scopeLinkInput.value, "Link copied to clipboard!");\r\n    };\r\n\r\n\r\n\r\n    // Function to update progress UI\r\n    function updateProgressUI(progressData) {\r\n      // Show progress container if hidden\r\n      progressContainer.classList.remove("hidden");\r\n\r\n      // Update progress bar\r\n      const progress = progressData.progress || 0;\r\n      progressBar.style.width = \`\${progress}%\`;\r\n      progressPercentage.textContent = \`\${progress}%\`;\r\n\r\n      // Update message\r\n      progressMessage.textContent = progressData.message || "Operation in progress";\r\n\r\n      // Update status text based on operation state\r\n      if (progressData.status === 'started') {\r\n        progressStatus.textContent = "Started";\r\n        progressStatus.className = "";\r\n      } else if (progressData.status === 'in_progress') {\r\n        progressStatus.textContent = "In Progress";\r\n        progressStatus.className = "";\r\n      } else if (progressData.status === 'completed') {\r\n        progressStatus.textContent = "Completed";\r\n        progressStatus.className = "operation-complete";\r\n\r\n        // Hide progress container after 5 seconds\r\n        setTimeout(() => {\r\n          progressContainer.classList.add("hidden");\r\n        }, 5000);\r\n      } else if (progressData.status === 'error') {\r\n        progressStatus.textContent = "Error";\r\n        progressStatus.className = "operation-error";\r\n      }\r\n    }\r\n\r\n    // Send operation progress update to server\r\n    function sendProgressUpdateToServer(progressData) {\r\n      if (!state.connected || !state.socket) {\r\n        console.error("Cannot send progress update: socket not connected");\r\n        return;\r\n      }\r\n\r\n      console.log("Sending progress update to server:", progressData);\r\n\r\n      state.socket.send(\r\n        JSON.stringify({\r\n          id: state.activeRequestId || progressData.commandId,\r\n          type: "progress_update",\r\n          channel: state.channel,\r\n          message: {\r\n            id: state.activeRequestId || progressData.commandId,\r\n            type: "progress_update",\r\n            data: progressData\r\n          }\r\n        })\r\n      );\r\n    }\r\n\r\n    // Reset progress UI\r\n    function resetProgressUI() {\r\n      progressContainer.classList.add("hidden");\r\n      progressBar.style.width = "0%";\r\n      progressMessage.textContent = "\u65E0\u8FDB\u884C\u4E2D\u7684\u64CD\u4F5C";\r\n      progressStatus.textContent = "\u672A\u5F00\u59CB";\r\n      progressStatus.className = "";\r\n      progressPercentage.textContent = "0%";\r\n    }\r\n\r\n    // Listen for messages from the plugin code\r\n    window.onmessage = (event) => {\r\n      const message = event.data.pluginMessage;\r\n      if (!message) return;\r\n\r\n      // figma-mcp-server \u5B9A\u5236\uFF1A\u5411\u63D2\u4EF6\u4E3B\u7EBF\u7A0B\u56DE\u5305\uFF0C\u7528\u4E8E\u4E0D\u4F9D\u8D56 setTimeout \u7684\u8BA9\u6B65\r\n      if (message.type === "__yield_ping") {\r\n        parent.postMessage({ pluginMessage: { type: "__yield_pong", seq: message.seq } }, "*");\r\n        return;\r\n      }\r\n\r\n      console.log("Received message from plugin:", message);\r\n\r\n      switch (message.type) {\r\n        case "init-settings":\r\n          if (message.settings) {\r\n            if (message.settings.serverPort) {\r\n              portInput.value = message.settings.serverPort;\r\n              state.serverPort = message.settings.serverPort;\r\n            }\r\n            if (message.settings.channel) {\r\n              state.channel = message.settings.channel;\r\n            }\r\n          }\r\n          updateChannelCard(false);\r\n          break;\r\n        case "plugin-version":\r\n          state.pluginVersion = message.version;\r\n          break;\r\n        case "scope-ready": {\r\n          const pending = state.pendingScopeRequest;\r\n          if (!pending || message.requestId !== pending.requestId) {\r\n            break;\r\n          }\r\n\r\n          // Consume the acknowledgement (and cancel its timeout) before opening\r\n          // the socket so a duplicate acknowledgement cannot create a second\r\n          // connection and the bound cannot fire against a served request.\r\n          clearPendingScopeRequest();\r\n          state.pluginVersion = message.pluginVersion;\r\n          connectToServer(pending.port);\r\n          break;\r\n        }\r\n        case "connection-status":\r\n          updateConnectionStatus(message.connected, message.message);\r\n          break;\r\n        case "auto-connect":\r\n          connectButton.click();\r\n          break;\r\n        case "auto-disconnect":\r\n          if (state.connected) connectButton.click();\r\n          break;\r\n        case "command-result":\r\n          // Forward the result from plugin code back to WebSocket\r\n          sendSuccessResponse(message.id, message.result);\r\n          state.activeRequestId = null;\r\n          break;\r\n        case "command-error":\r\n          // Forward the error from plugin code back to WebSocket\r\n          sendErrorResponse(message.id, message.error);\r\n          state.activeRequestId = null;\r\n          break;\r\n        case "scope-validation-result":\r\n          const scopeStatus = document.getElementById("scope-status");\r\n          if (message.valid) {\r\n            state.verifiedNodeId = message.nodeId;\r\n            state.verifiedNodeType = message.nodeType;\r\n            const scopeLabel = message.nodeType === 'PAGE' ? '\u9875\u9762' : '\u56FE\u5C42';\r\n            scopeStatus.textContent = \`\u2713 \u53EF\u7F16\u8F91\u8303\u56F4\uFF1A[\${scopeLabel}] \${message.nodeName}\`;\r\n            scopeStatus.style.color = '#1a7f37'; // Green\r\n            scopeStatus.style.display = 'block';\r\n          } else {\r\n            state.verifiedNodeId = null;\r\n            state.verifiedNodeType = null;\r\n            scopeStatus.textContent = \`\u2717 \${message.reason}\`;\r\n            scopeStatus.style.color = '#c0392b'; // Red\r\n            scopeStatus.style.display = 'block';\r\n          }\r\n          break;\r\n        case "command_progress":\r\n          // Update UI with progress information\r\n          updateProgressUI(message);\r\n          // Forward progress update to server\r\n          sendProgressUpdateToServer(message);\r\n          break;\r\n      }\r\n    };\r\n\r\n    // Ensure socket is closed when plugin window is closed\r\n    window.addEventListener('beforeunload', () => {\r\n      disconnectFromServer();\r\n    });\r\n  <\/script>\r\n</body>\r\n\r\n</html>\r\n`, { width: 350, height: 450 });
   figma.ui.postMessage({ type: "plugin-version", version: PLUGIN_VERSION });
   figma.ui.onmessage = async (msg) => {
     if (msg && msg.type === "__yield_pong") {
@@ -9655,6 +9050,13 @@ Processing annotation ${i + 1}/${annotations.length}:`,
         return await getComponents(params);
       case "node_export_visual":
         return await exportNodeAsImage(params);
+      // figma-mcp-server 定制：对齐官方 Figma MCP 的三个只读工具
+      case "get_variable_defs":
+        return await getVariableDefs(params || {});
+      case "get_screenshot":
+        return await getScreenshot(params || {});
+      case "get_metadata":
+        return await getMetadata(params || {});
       case "annotation_list":
         return await getAnnotations(params);
       case "instance_get_overrides":

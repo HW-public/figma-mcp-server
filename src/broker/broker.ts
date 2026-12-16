@@ -182,7 +182,7 @@ const TRANSLATE_CODE_DICT: Record<string, string> = {
     SCRIPT_TIMEOUT: '[中文] use_figma 脚本执行超时：缩小查询范围或调大 timeoutMs（上限 60s）',
 };
 
-// figma-mcp-server 定制: 风暴读缓存——只读工具名单（src/tools/ 里 annotations.readOnlyHint=true 的 9 个，
+// figma-mcp-server 定制: 风暴读缓存——只读工具名单（src/tools/ 里 annotations.readOnlyHint=true 的 12 个，
 // 逐个核对）；不在名单内的一律视为写工具（含可写脚本 use_figma）：成功返回后清空整个读缓存（失败不清，数据没变）
 const READ_ONLY_TOOLS = new Set([
     'node_info',
@@ -194,6 +194,9 @@ const READ_ONLY_TOOLS = new Set([
     'reaction_list',
     'style_list',
     'variable_list',
+    'get_variable_defs',
+    'get_screenshot',
+    'get_metadata',
 ]);
 
 // figma-mcp-server 定制: 缓存键规范化——递归排序对象 key 后 JSON.stringify，避免键序差异导致 miss
@@ -954,14 +957,15 @@ class Broker {
                 result = await this.mcpClient.callTool({ name, arguments: childArgs });
             }
         }
-        // figma-mcp-server 定制: node_export_visual + args.filePath → base64 图像落盘，
+        // figma-mcp-server 定制: node_export_visual / get_screenshot + args.filePath → base64 图像落盘，
         // 大图不挤占 MCP 上下文；写文件失败不阻断，回退原样返回
-        if (name === 'node_export_visual' && typeof (args as { filePath?: unknown }).filePath === 'string') {
+        if ((name === 'node_export_visual' || name === 'get_screenshot') && typeof (args as { filePath?: unknown }).filePath === 'string') {
             const maxDim = (args as { maxDimension?: unknown }).maxDimension;
             return this.persistExportedImage(
                 result,
                 (args as { filePath: string }).filePath,
                 typeof maxDim === 'number' && maxDim > 0 ? maxDim : 4096,
+                name,
             );
         }
         return result;
@@ -970,7 +974,7 @@ class Broker {
     /** node_export_visual 落盘：structuredContent 里的 base64 字段（实测为顶层 imageData，SVG 时为 svg 无 base64）
      *  写入 filePath，原位替换为 {filePath, bytes}；写失败/无 base64 均回退原样返回并 log。
      *  maxDimension 保护（默认 4096）：解析 PNG IHDR / JPEG SOF 得到像素尺寸，超限拒绝落盘并说明（截断需重编码，broker 不做） */
-    private persistExportedImage(result: unknown, filePath: string, maxDimension: number): unknown {
+    private persistExportedImage(result: unknown, filePath: string, maxDimension: number, toolName: string = 'node_export_visual'): unknown {
         const env = (result as { structuredContent?: Record<string, unknown> })?.structuredContent;
         if (!env) return result;
         let key: 'imageData' | 'data' | undefined;
@@ -983,10 +987,10 @@ class Broker {
                 const dims = imageDimensions(bytes);
                 if (dims && Math.max(dims.width, dims.height) > maxDimension) {
                     // figma-mcp-server 定制: 超限拒绝——throw 走 execToolWrapped 的错误翻译，客户端拿到明确原因
-                    throw new Error(`node_export_visual 导出图 ${dims.width}x${dims.height} 超过 maxDimension=${maxDimension}，已拒绝落盘：请降低 scale 或调大 maxDimension 重试`);
+                    throw new Error(`${toolName} 导出图 ${dims.width}x${dims.height} 超过 maxDimension=${maxDimension}，已拒绝落盘：请降低 scale 或调大 maxDimension 重试`);
                 }
                 if (bytes.length > 5 * 1024 * 1024) {
-                    log(this.config, `node_export_visual 落盘警告: ${Math.round(bytes.length / 1024 / 1024)}MB > 5MB（${filePath}）`);
+                    log(this.config, `${toolName} 落盘警告: ${Math.round(bytes.length / 1024 / 1024)}MB > 5MB（${filePath}）`);
                 }
                 writeFileSync(filePath, bytes);
                 env[key] = { filePath, bytes: bytes.length };
@@ -994,20 +998,20 @@ class Broker {
                 const bytes = Buffer.from(nested, 'base64');
                 const dims = imageDimensions(bytes);
                 if (dims && Math.max(dims.width, dims.height) > maxDimension) {
-                    throw new Error(`node_export_visual 导出图 ${dims.width}x${dims.height} 超过 maxDimension=${maxDimension}，已拒绝落盘：请降低 scale 或调大 maxDimension 重试`);
+                    throw new Error(`${toolName} 导出图 ${dims.width}x${dims.height} 超过 maxDimension=${maxDimension}，已拒绝落盘：请降低 scale 或调大 maxDimension 重试`);
                 }
                 if (bytes.length > 5 * 1024 * 1024) {
-                    log(this.config, `node_export_visual 落盘警告: ${Math.round(bytes.length / 1024 / 1024)}MB > 5MB（${filePath}）`);
+                    log(this.config, `${toolName} 落盘警告: ${Math.round(bytes.length / 1024 / 1024)}MB > 5MB（${filePath}）`);
                 }
                 writeFileSync(filePath, bytes);
                 env.image = { filePath, bytes: bytes.length };
             } else {
-                log(this.config, 'node_export_visual 落盘: structuredContent 无 base64 字段（SVG？），原样返回');
+                log(this.config, `${toolName} 落盘: structuredContent 无 base64 字段（SVG？），原样返回`);
             }
         } catch (e) {
             // figma-mcp-server 定制: 超限拒绝要向上抛给客户端；仅写文件失败才回退原样返回
             if ((e as Error).message.includes('maxDimension')) throw e;
-            log(this.config, `node_export_visual 落盘失败: ${(e as Error).message}，原样返回`);
+            log(this.config, `${toolName} 落盘失败: ${(e as Error).message}，原样返回`);
         }
         return result;
     }

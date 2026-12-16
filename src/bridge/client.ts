@@ -171,6 +171,10 @@ export type FigmaCommand =
     | "node_apply_style"
     | "node_bind_variable"
     | "node_export_visual"
+    // figma-mcp-server 定制：对齐官方 Figma MCP 的只读工具
+    | "get_variable_defs"
+    | "get_screenshot"
+    | "get_metadata"
     // figma-mcp-server 定制：use_figma 脚本
     | "use_figma"
     // create
