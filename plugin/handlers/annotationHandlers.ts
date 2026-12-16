@@ -8,6 +8,7 @@ import { batchEnvelope } from '../utils/batchResult.js';
 import { describeError, REFUSALS } from '../utils/errors.js';
 import { getContainingPageNode } from '../utils/nodeUtils.js';
 import { createPageLoadCoordinator, PageLoadCoordinator } from '../utils/pageLoad.js';
+import { yieldToEventLoop } from '../utils/helpers.js';
 
 /**
  * Q32 (Rev 46): the D7/Q9 partial-mutation vocabulary reaches the annotation
@@ -192,7 +193,9 @@ export async function getAnnotations(
 
             // Get all annotations in the page
             const annotations: any[] = [];
+            let visited = 0;
             const processNode = async (node: any) => {
+                if (++visited % 500 === 0) await yieldToEventLoop();
                 if (
                     "annotations" in node &&
                     node.annotations &&
@@ -245,7 +248,9 @@ export async function getAnnotations(
             // implement AnnotationsMixin: traversable containers such as GROUP
             // can own descendants that do.
             const annotatedNodes: any[] = [];
+            let walked = 0;
             const collect = async (n: any) => {
+                if (++walked % 500 === 0) await yieldToEventLoop();
                 if ("annotations" in n && n.annotations && n.annotations.length > 0) {
                     annotatedNodes.push({
                         nodeId: n.id,

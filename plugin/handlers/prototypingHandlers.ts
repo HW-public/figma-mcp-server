@@ -1,4 +1,5 @@
 import { generateCommandId, sendProgressUpdate } from "../utils/progressUtils.js";
+import { yieldToEventLoop } from "../utils/helpers.js";
 
 /**
  * Gets reactions from nodes and their children.
@@ -16,6 +17,7 @@ export async function getReactions(nodeIds: any) {
             `Starting deep search for reactions in ${nodeIds.length} nodes and their children`,
         );
 
+        let walked = 0;
         async function findNodesWithReactions(
             node: any,
             processedNodes = new Set(),
@@ -27,6 +29,7 @@ export async function getReactions(nodeIds: any) {
             }
 
             processedNodes.add(node.id);
+            if (++walked % 500 === 0) await yieldToEventLoop();
 
             let filteredReactions: any[] = [];
             if (node.reactions && node.reactions.length > 0) {

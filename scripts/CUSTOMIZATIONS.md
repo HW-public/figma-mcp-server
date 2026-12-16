@@ -122,10 +122,10 @@
 - `src/protocol/errorCodes.ts:74` — // figma-mcp-server 定制：use_figma 只读脚本（授权/只读拒绝/超时）
 - `src/protocol/errorCodes.ts:137` — // figma-mcp-server 定制：CHANNEL_NOT_FOUND 为死码——socket 层拒连已改用 PLUGIN_PEER_UNAVAILABLE，全仓库无产生点，保留定义仅作 ratified 契约存档
 - `src/protocol/version.ts:1` — // figma-mcp-server 定制版（上游 readRootPackageMetadata 已删）：频道握手的 serverVersion 必须和
-- `plugin/code.js:7252` — // figma-mcp-server 定制: 多频道——clientStorage 跨窗口共享，单码会在两个 Figma 窗口撞车；
-- `plugin/code.js:7260` — // figma-mcp-server 定制：use_figma 只读脚本执行授权（默认关，需用户在插件 UI 显式勾选）
-- `plugin/code.js:8630` — // figma-mcp-server 定制：create_section 分发
-- `plugin/code.js:8787` — // figma-mcp-server 定制：use_figma 只读脚本执行（最小版本）
+- `plugin/code.js:7258` — // figma-mcp-server 定制: 多频道——clientStorage 跨窗口共享，单码会在两个 Figma 窗口撞车；
+- `plugin/code.js:7266` — // figma-mcp-server 定制：use_figma 只读脚本执行授权（默认关，需用户在插件 UI 显式勾选）
+- `plugin/code.js:8636` — // figma-mcp-server 定制：create_section 分发
+- `plugin/code.js:8793` — // figma-mcp-server 定制：use_figma 只读脚本执行（最小版本）
 - `plugin/handlers/componentHandlers.ts:341` — // figma-mcp-server 定制：maxDimension 上限保护——防止误传大 scale 导出 4x 巨图写爆磁盘
 - `plugin/handlers/componentHandlers.ts:361` — // figma-mcp-server 定制：按 maxDimension 收敛 scale（raster 格式）
 - `plugin/handlers/nodeCreators.ts:91` — // figma-mcp-server 定制：coordinateSpace=canvas 时把画布绝对坐标换算成父级相对坐标（默认 parent=旧行为，将切换 canvas 默认另行通知）
@@ -135,10 +135,10 @@
 - `plugin/handlers/nodeCreators.ts:386` — // figma-mcp-server 定制：coordinateSpace=canvas 时把画布绝对坐标换算成父级相对坐标（默认 parent=旧行为，将切换 canvas 默认另行通知）
 - `plugin/handlers/nodeCreators.ts:489` — // figma-mcp-server 定制：coordinateSpace=canvas 时把画布绝对坐标换算成父级相对坐标（默认 parent=旧行为，将切换 canvas 默认另行通知）
 - `plugin/handlers/nodeModifiers.ts:51` — // figma-mcp-server 定制：coordinateSpace=canvas 时把画布绝对坐标换算成父级相对坐标（默认 parent=旧行为，将切换 canvas 默认另行通知）
-- `plugin/handlers/prototypingHandlers.ts:165` — // figma-mcp-server 定制：向上找"屏"——parent 为 PAGE 或 SECTION 即顶层（Figma 导航目标规则）
-- `plugin/handlers/prototypingHandlers.ts:203` — // figma-mcp-server 定制：NAVIGATE 目标预校验——Figma API 的错误把"目标不存在/非顶层/跨页"混成一句，
-- `plugin/handlers/prototypingHandlers.ts:233` — // figma-mcp-server 定制：Figma API 可能抛非 Error 值（undefined/字符串），必须安全序列化，否则错误链路断成 "undefined"
-- `plugin/handlers/prototypingHandlers.ts:235` — // figma-mcp-server 定制：Figma 内部超时的文案说"check your internet"有误导——实际是插件↔Figma 桌面端连接问题
+- `plugin/handlers/prototypingHandlers.ts:168` — // figma-mcp-server 定制：向上找"屏"——parent 为 PAGE 或 SECTION 即顶层（Figma 导航目标规则）
+- `plugin/handlers/prototypingHandlers.ts:206` — // figma-mcp-server 定制：NAVIGATE 目标预校验——Figma API 的错误把"目标不存在/非顶层/跨页"混成一句，
+- `plugin/handlers/prototypingHandlers.ts:236` — // figma-mcp-server 定制：Figma API 可能抛非 Error 值（undefined/字符串），必须安全序列化，否则错误链路断成 "undefined"
+- `plugin/handlers/prototypingHandlers.ts:238` — // figma-mcp-server 定制：Figma 内部超时的文案说"check your internet"有误导——实际是插件↔Figma 桌面端连接问题
 - `plugin/handlers/scriptHandlers.ts:5` — * figma-mcp-server 定制：use_figma 最小版本入口。
 - `plugin/handlers/stylingHandlers.ts:43` — // figma-mcp-server 定制：gradient 计入模式计数，否则 gradient-only 会在此被误拦（gradient 分支变死代码）
 - `plugin/handlers/stylingHandlers.ts:84` — // figma-mcp-server 定制：gradientTransform 便捷角度 —— 支持 number 或 {angle:number}（度，顺时针，0=从上到下渐变，180=向上），

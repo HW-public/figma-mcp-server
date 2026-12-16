@@ -5128,11 +5128,13 @@ ${code}
         0,
         `Starting deep search for reactions in ${nodeIds.length} nodes and their children`
       );
+      let walked = 0;
       async function findNodesWithReactions(node, processedNodes = /* @__PURE__ */ new Set(), depth = 0, results = []) {
         if (processedNodes.has(node.id)) {
           return results;
         }
         processedNodes.add(node.id);
+        if (++walked % 500 === 0) await yieldToEventLoop();
         let filteredReactions = [];
         if (node.reactions && node.reactions.length > 0) {
           filteredReactions = node.reactions.filter((reaction) => {
@@ -5621,7 +5623,9 @@ ${code}
       if (pageId) {
         const page = await pageLoads.require(pageId);
         const annotations = [];
+        let visited = 0;
         const processNode = async (node) => {
+          if (++visited % 500 === 0) await yieldToEventLoop();
           if ("annotations" in node && node.annotations && node.annotations.length > 0) {
             annotations.push({
               nodeId: node.id,
@@ -5659,7 +5663,9 @@ ${code}
           if (!loaded.ok) throw loaded.error;
         }
         const annotatedNodes = [];
+        let walked = 0;
         const collect = async (n) => {
+          if (++walked % 500 === 0) await yieldToEventLoop();
           if ("annotations" in n && n.annotations && n.annotations.length > 0) {
             annotatedNodes.push({
               nodeId: n.id,
