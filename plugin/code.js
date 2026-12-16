@@ -7878,11 +7878,12 @@ Processing annotation ${i + 1}/${annotations.length}:`,
           var _a, _b;
           const startedAt = Date.now();
           const COMMAND_TIMEOUT_MS = 12e4;
+          let commandTimeout;
           try {
             const result = await Promise.race([
               handleCommand(msg.command, msg.params),
               new Promise((_, reject) => {
-                setTimeout(() => reject(new Error(`Command '${msg.command}' timed out after ${COMMAND_TIMEOUT_MS / 1e3}s in plugin (Figma API \u672A\u8FD4\u56DE\uFF0C\u961F\u5217\u5DF2\u653E\u884C)`)), COMMAND_TIMEOUT_MS);
+                commandTimeout = setTimeout(() => reject(new Error(`Command '${msg.command}' timed out after ${COMMAND_TIMEOUT_MS / 1e3}s in plugin (Figma API \u672A\u8FD4\u56DE\uFF0C\u961F\u5217\u5DF2\u653E\u884C)`)), COMMAND_TIMEOUT_MS);
               })
             ]);
             const sanitized = sanitizeForPostMessage(result);
@@ -7907,6 +7908,8 @@ Processing annotation ${i + 1}/${annotations.length}:`,
               id: msg.id,
               error: structured
             });
+          } finally {
+            if (commandTimeout !== void 0) clearTimeout(commandTimeout);
           }
         });
         break;
