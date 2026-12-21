@@ -106,7 +106,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 
 | 参数 | 说明 |
 |---|---|
-| `-Version 1.0.5` | 指定版本（默认 latest） |
+| `-Version 1.0.6` | 指定版本（默认 latest） |
 | `-InstallDir <路径>` | 自定义安装目录（默认 `%USERPROFILE%\figma-mcp-server`） |
 | `-Clients 'Claude Code'` | 只注册指定客户端 |
 | `-NoRegister` | 只装文件、不改任何客户端配置（测试 / 多实例） |
