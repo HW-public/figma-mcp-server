@@ -42,6 +42,10 @@ export interface Config {
     auditLog: boolean;
     /** figma-mcp-server 定制: broker 风暴读缓存 TTL 毫秒数（env FIGMA_MCP_READ_CACHE_TTL_MS；≤0 完全禁用） */
     readOnlyCacheTtlMs: number;
+    /** figma-mcp-server 定制: 池内频道自动补 join（env FIGMA_MCP_AUTO_REJOIN=off 关闭，默认开） */
+    autoRejoin: boolean;
+    /** figma-mcp-server 定制: 自动补 join 基础间隔毫秒数（env FIGMA_MCP_REJOIN_INTERVAL_MS，默认 5000；≤0 禁用；离线退避至 60s） */
+    rejoinIntervalMs: number;
     /** 固定频道码（env 优先；未配置时读持久化文件） */
     channel: string | null;
     /** figma-mcp-server 定制: 持久化的频道池（码→文档名），broker 重启后据此自动接回 */
@@ -119,6 +123,8 @@ export function loadConfig(): Config {
         brokerIdleExitMs: parseInt(env.FIGMA_MCP_BROKER_IDLE_EXIT_MS ?? String(30 * 60 * 1000), 10),
         auditLog: (env.FIGMA_MCP_AUDIT_LOG ?? 'on') !== 'off',
         readOnlyCacheTtlMs: parseInt(env.FIGMA_MCP_READ_CACHE_TTL_MS ?? '1500', 10),
+        autoRejoin: (env.FIGMA_MCP_AUTO_REJOIN ?? 'on') !== 'off',
+        rejoinIntervalMs: parseInt(env.FIGMA_MCP_REJOIN_INTERVAL_MS ?? '5000', 10),
         channel: (env.FIGMA_MCP_CHANNEL && env.FIGMA_MCP_CHANNEL.length > 0)
             ? env.FIGMA_MCP_CHANNEL
             : persisted.channel,

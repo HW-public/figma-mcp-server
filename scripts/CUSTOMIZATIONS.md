@@ -11,16 +11,16 @@
 - `src/bridge/client.ts:194` — // figma-mcp-server 定制：use_figma 脚本
 - `src/bridge/client.ts:237` — // figma-mcp-server 定制：多频道——单连接可绑定多个频道（broker 多频道池）。
 - `src/bridge/client.ts:268` — /** figma-mcp-server 定制：多频道——命令帧的目标频道（代次校验按频道独立） */
-- `src/bridge/client.ts:355` — // figma-mcp-server 定制：多频道——只失效帧里点名的那个频道，其余绑定不受影响
-- `src/bridge/client.ts:444` — // figma-mcp-server 定制：多频道——按请求的目标频道独立校验代次
-- `src/bridge/client.ts:495` — // figma-mcp-server 定制：多频道——所有已绑定频道一并失效（失效后须重新 join 才可用）
-- `src/bridge/client.ts:578` — // figma-mcp-server 定制：多频道——清空全部绑定；曾绑定过的频道记录为
-- `src/bridge/client.ts:629` — // figma-mcp-server 定制：多频道——additive（broker 池化加入）保留既有绑定仅追加；
-- `src/bridge/client.ts:699` — // figma-mcp-server 定制：多频道——失败清理时若该频道本就有旧绑定，
-- `src/bridge/client.ts:764` — // figma-mcp-server 定制：多频道——params.channel 为显式路由目标（broker 按
-- `src/bridge/client.ts:779` — // figma-mcp-server 定制：多频道——按目标频道独立校验绑定
-- `src/bridge/client.ts:808` — // figma-mcp-server 定制：channel 是路由元数据，不下发给插件
-- `src/bridge/client.ts:907` — // figma-mcp-server 定制：多频道——命令按目标频道记录绑定代次
+- `src/bridge/client.ts:356` — // figma-mcp-server 定制：多频道——只失效帧里点名的那个频道，其余绑定不受影响
+- `src/bridge/client.ts:445` — // figma-mcp-server 定制：多频道——按请求的目标频道独立校验代次
+- `src/bridge/client.ts:496` — // figma-mcp-server 定制：多频道——所有已绑定频道一并失效（失效后须重新 join 才可用）
+- `src/bridge/client.ts:579` — // figma-mcp-server 定制：多频道——清空全部绑定；曾绑定过的频道记录为
+- `src/bridge/client.ts:630` — // figma-mcp-server 定制：多频道——additive（broker 池化加入）保留既有绑定仅追加；
+- `src/bridge/client.ts:700` — // figma-mcp-server 定制：多频道——失败清理时若该频道本就有旧绑定，
+- `src/bridge/client.ts:765` — // figma-mcp-server 定制：多频道——params.channel 为显式路由目标（broker 按
+- `src/bridge/client.ts:780` — // figma-mcp-server 定制：多频道——按目标频道独立校验绑定
+- `src/bridge/client.ts:809` — // figma-mcp-server 定制：channel 是路由元数据，不下发给插件
+- `src/bridge/client.ts:908` — // figma-mcp-server 定制：多频道——命令按目标频道记录绑定代次
 - `src/bridge/server.ts:68` — // figma-mcp-server 定制：供 broker 以 --fe-child=server spawn 自身时路由调用
 - `src/bridge/socket.ts:38` — /** figma-mcp-server 定制：多频道——该 peer 已加入的频道集（mcp 可加入多频道；channel 为最近加入者，作路由 fallback） */
 - `src/bridge/socket.ts:42` — /** figma-mcp-server 定制：心跳漏计（半开连接检测） */

@@ -60,7 +60,7 @@
 - **插件桥双进程**：socket.ts 持有 WS 桥（:3055，插件唯一接入点），server.ts 是 MCP child（stdio），两者经 WS 中继命令/回执，崩溃由 broker 重拉
 - **风暴读缓存**：16 个只读工具（node_info/page_info/get_metadata/find_nodes/viewport_get/selection_get/list_fonts 等，schema 带 readOnlyHint）按 工具+规范化参数 缓存 TTL 毫秒（`FIGMA_MCP_READ_CACHE_TTL_MS`，默认 1500，≤0 禁用）；任何写工具成功即整表清空，读响应带 `fromCache`/`snapshotAgeMs` 可自查是否命中缓存
 - **多频道**：一个 MCP 同时服务多个 Figma 窗口（多文档并行）。`channel_list` 看频道池 + 文档名映射 + 本会话绑定；`channel_use` 把本会话绑定到频道；路由优先级 `args.channel` > 会话绑定 > 默认频道；未 join 的频道返回 `CHANNEL_NOT_JOINED`；batch 每个 op 可带 `channel`
-- **崩溃自愈**：socket 桥退出 2 秒自动重拉（EADDRINUSE/正常退出不重拉）；内部子进程 WS 死亡自动重建（复用重试+重进频道）；`channel.json` 持久化频道池，broker 重启自动接回；pid 文件在抢端口成功后才写
+- **崩溃自愈**：socket 桥退出 2 秒自动重拉并同步重建 MCP 子进程（EADDRINUSE/正常退出不重拉）；子进程内部 WS 死亡（含 `Not connected to Figma`）自动重建（复用重试+重进频道）；`channel.json` 持久化频道池，broker 重启自动接回；池内未接回频道静默退避补 join（5s→15s→60s），插件断开后摘除标记、重连自动接回；pid 文件在抢端口成功后才写
 - **更新检测**：broker 启动时异步探测 GitHub Releases（3s 超时、失败静默）；有新版写 `update-available.json`（含各资产 size + sha256）并推送提示给已连接客户端（瘦客户端 stderr → MCP 宿主日志/界面可见）。用 `update_status` 工具可随时查询（`refresh:true` 强制重查）
 
 ### 状态与配置
@@ -168,6 +168,8 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 | `FIGMA_MCP_BROKER_IDLE_EXIT_MS` | `1800000` | broker 无客户端闲置自退阈值（毫秒） |
 | `FIGMA_MCP_AUDIT_LOG` | `on` | 工具调用审计日志开关（`off` 关闭） |
 | `FIGMA_MCP_READ_CACHE_TTL_MS` | `1500` | broker 风暴读缓存 TTL（毫秒，≤0 完全禁用；读工具响应携带 `fromCache`/`snapshotAgeMs` 元信息） |
+| `FIGMA_MCP_AUTO_REJOIN` | `on` | 池内频道自动补 join 开关（`off` 关闭；插件未上线时静默退避重试，上线自动接回） |
+| `FIGMA_MCP_REJOIN_INTERVAL_MS` | `5000` | 自动补 join 基础间隔（毫秒；≤0 禁用；离线退避 5s→15s→60s 封顶，有会话连接才扫描） |
 
 ## 工具
 
@@ -199,7 +201,7 @@ claude mcp add figma-mcp-server -- node <仓库路径>\dist\index.js
 - `node_set_properties` — 杂项图层属性：`opacity`、`blendMode`、`clipsContent`、`isMask`、`cornerSmoothing`
 - `list_fonts` — 查询可用字体（按 family/style 过滤、分组返回），只读缓存工具
 - `batch_execute` — **批量执行**：一次调用传 ops 数组（≤200 项），broker 内串行执行并逐项返回结果；写大量节点时优先用它替代循环单调
-- `channel_list` / `channel_use` — broker 本地工具：查看已加入频道池（含文档名映射与本会话绑定）/ 把本会话绑定到某频道
+- `channel_list` / `channel_use` — broker 本地工具：查看已接回频道（`joinedChannels`）、池内未接回频道（`offlineChannels`）、文档名映射与本会话绑定 / 把本会话绑定到某频道（池内未接回会先即时补 join）
 - `update_status` — broker 本地工具：查询是否有新版本（读启动缓存；`refresh:true` 现场重查）
 
 工具总数 70：2 REST + 64 live + `batch_execute` + 3 broker 本地（`channel_list` / `channel_use` / `update_status`）。完整清单可用 MCP 客户端 `tools/list` 查看。

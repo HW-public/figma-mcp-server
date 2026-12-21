@@ -305,9 +305,10 @@ export function setFigmaServerUrl(url: string) {
 }
 
 export function connectToFigma(port: number = defaultPort) {
-    // If already connected, do nothing
-    if (ws && ws.readyState === WS_OPEN) {
-        logger.info('Already connected to Figma');
+    // If already connected or connecting, do nothing — overwriting an in-flight
+    // socket orphans it and its eventual open/close events corrupt the live ref.
+    if (ws && (ws.readyState === WS_OPEN || ws.readyState === 0 /* CONNECTING */)) {
+        if (ws.readyState === WS_OPEN) logger.info('Already connected to Figma');
         return;
     }
 
