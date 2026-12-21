@@ -265,6 +265,8 @@ class Broker {
     constructor(private config: Config) {
         this.token = ensureToken(config);
         this.channelPool = { ...config.channelPool };
+        // 先开 AI 后开 Figma 时首轮 join 会失败，但持久化的默认频道仍应作为后续调用的路由目标
+        this.currentChannel = config.channel;
     }
 
     async start(): Promise<void> {
@@ -596,7 +598,7 @@ class Broker {
                 // keepDefault 只控制"是否切默认频道"，pool 照存。重启后凭 pool 自动接回
                 if (docName) this.channelPool[channel] = docName;
                 if (opts.persist !== false) this.currentChannel = channel;
-                persistChannelState(this.config.channelFile, this.currentChannel, this.channelPool);
+                persistChannelState(this.config.channelFile, this.currentChannel ?? channel, this.channelPool);
                 // figma-mcp-server 定制: silent=true 用于后台补 join，避免插件未上线时刷失败/重复日志
                 if (!opts.silent) {
                     log(this.config, `频道 '${channel}' 已加入（池 ${this.joinedChannels.size} 个${opts.persist === false ? '，keepDefault' : ''}）`);
