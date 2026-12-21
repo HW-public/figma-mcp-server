@@ -27,13 +27,13 @@ function Get-NormalizedDir([string]$Path) {
 }
 
 function Resolve-InstallDir([string]$RepoScriptRoot = '') {
-  if ($InstallDir) { $script:InstallDir = Get-NormalizedDir $InstallDir; return }
+  if ($InstallDir) { return (Get-NormalizedDir $InstallDir) }
   $userDir = Join-Path $env:USERPROFILE 'figma-mcp-server'
   $repoDir = if ($RepoScriptRoot) { Join-Path $RepoScriptRoot 'release' } else { $null }
-  if ($repoDir -and (Test-Path -LiteralPath (Join-Path $repoDir 'versions'))) { $script:InstallDir = Get-NormalizedDir $repoDir }
-  elseif (Test-Path -LiteralPath (Join-Path $userDir 'versions')) { $script:InstallDir = Get-NormalizedDir $userDir }
-  elseif ($repoDir) { $script:InstallDir = Get-NormalizedDir $repoDir }
-  else { $script:InstallDir = Get-NormalizedDir $userDir }
+  if ($repoDir -and (Test-Path -LiteralPath (Join-Path $repoDir 'versions'))) { return (Get-NormalizedDir $repoDir) }
+  elseif (Test-Path -LiteralPath (Join-Path $userDir 'versions')) { return (Get-NormalizedDir $userDir) }
+  elseif ($repoDir) { return (Get-NormalizedDir $repoDir) }
+  else { return (Get-NormalizedDir $userDir) }
 }
 
 function Read-InstallEnv([string]$Path) {

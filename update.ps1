@@ -75,7 +75,7 @@ if (-not $commonPath) {
 }
 . $commonPath
 if ($script:CommonIsTemp) { Remove-Item $commonPath -Force -ErrorAction SilentlyContinue }
-Resolve-InstallDir $PSScriptRoot
+$InstallDir = Resolve-InstallDir $PSScriptRoot
 
 # --- 前置 ----------------------------------------------------------------------
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
